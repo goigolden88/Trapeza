@@ -6,6 +6,7 @@ import {
   archivedCategories,
   createCategory,
   createDish,
+  dishGroups,
   moveCategory,
   planSize,
   reconcilePlan,
@@ -105,6 +106,66 @@ describe('порядок и архив', () => {
     ])
     expect(moveCategory(list, 'cat:каши', -1)).toEqual([])
     expect(moveCategory(list, 'cat:нет', 1)).toEqual([])
+  })
+})
+
+describe('группы на «Блюдах» — Р-15, Р-64', () => {
+  const names = (groups: ReturnType<typeof dishGroups>) =>
+    groups.map((group) => [group.name, group.categories.map((each) => each.category.name)])
+
+  it('группы — по первой категории, внутри — по порядку; без группы — в конце', () => {
+    const categories = [
+      cat('Компоты', { order: 0, group: 'Напитки' }),
+      cat('Каши', { order: 1 }),
+      cat('Супы обычные', { order: 2, group: 'Супы' }),
+      cat('Чай', { order: 3, group: 'Напитки' }),
+      cat('Супы особые', { order: 4, group: 'Супы' }),
+    ]
+    const dishes = [
+      dish('Компот', { categoryId: 'cat:компоты' }),
+      dish('Овсянка', { categoryId: 'cat:каши' }),
+      dish('Борщ', { categoryId: 'cat:супы обычные' }),
+      dish('Зелёный', { categoryId: 'cat:чай' }),
+      dish('Уха', { categoryId: 'cat:супы особые' }),
+      dish('Хлеб'),
+    ]
+    const groups = dishGroups(categories, dishes)
+    expect(names(groups)).toEqual([
+      ['Напитки', ['Компоты', 'Чай']],
+      ['Супы', ['Супы обычные', 'Супы особые']],
+      [null, ['Каши']],
+    ])
+    expect(groups[0]?.categories[0]?.dishes.map((each) => each.name)).toEqual(['Компот'])
+  })
+
+  it('группа разным написанием — одна, заголовок — у первой категории', () => {
+    const categories = [
+      cat('Супы особые', { order: 1, group: 'супы ' }),
+      cat('Супы обычные', { order: 0, group: 'Супы' }),
+      cat('Щи', { order: 2, group: 'СУПЫ' }),
+    ]
+    const dishes = [
+      dish('Уха', { categoryId: 'cat:супы особые' }),
+      dish('Борщ', { categoryId: 'cat:супы обычные' }),
+      dish('Кислые', { categoryId: 'cat:щи' }),
+    ]
+    expect(names(dishGroups(categories, dishes))).toEqual([['Супы', ['Супы обычные', 'Супы особые', 'Щи']]])
+  })
+
+  it('архивная категория с блюдами — в своей группе; удалённой нет; пустая категория и группа не показываются', () => {
+    const categories = [
+      cat('Каши', { order: 0, group: 'Завтраки', archived: true }),
+      cat('Сырники', { order: 1, group: 'Завтраки', deleted: true }),
+      cat('Торты', { order: 2, group: 'Сладкое' }),
+      cat('Конфеты', { order: 3, group: 'Сладкое' }),
+      cat('Хлеб', { order: 4 }),
+    ]
+    const dishes = [
+      dish('Овсянка', { categoryId: 'cat:каши' }),
+      dish('Сырник', { categoryId: 'cat:сырники' }),
+    ]
+    expect(names(dishGroups(categories, dishes))).toEqual([['Завтраки', ['Каши']]])
+    expect(dishGroups(categories, [])).toEqual([])
   })
 })
 

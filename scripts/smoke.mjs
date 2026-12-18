@@ -869,6 +869,33 @@ async function scenario() {
     has(dishesScreen, '2 блюда · 2 категории') && has(dishesScreen, 'Напитки') && has(dishesScreen, 'Без категории'),
     dishesScreen.replace(/\s+/g, ' ').slice(0, 160),
   )
+  // ─ Р-64: переключатель «Блюда · Шаблоны · Категории», выбраны «Блюда».
+  const toggle = await run(
+    `[...document.querySelectorAll('.screen-head .chip')].map((el) => [el.textContent.trim(), el.getAttribute('aria-pressed')])`,
+  )
+  check(
+    '«Блюда»: переключатель из трёх, выбраны «Блюда» — Р-64',
+    JSON.stringify(toggle) === JSON.stringify([['Блюда', 'true'], ['Шаблоны', 'false'], ['Категории', 'false']]),
+    JSON.stringify(toggle),
+  )
+  // На телефоне 360×640 переключатель — в одну строку, надписи целиком, вбок не листается.
+  await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(500)
+  const narrow = await run(`(() => {
+    const chips = [...document.querySelectorAll('.screen-head .chip')]
+    return {
+      rows: new Set(chips.map((el) => el.getBoundingClientRect().top)).size,
+      cut: chips.filter((el) => el.scrollWidth > el.clientWidth || el.getBoundingClientRect().right > innerWidth).map((el) => el.textContent.trim()),
+      sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }
+  })()`)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(500)
+  check(
+    'на 360×640 переключатель «Блюд» в одну строку, ничего не обрезано — Р-64',
+    narrow?.rows === 1 && narrow.cut.length === 0 && narrow.sideways === 0,
+    JSON.stringify(narrow),
+  )
   await unfold('Новое блюдо')
   await act(`
     set(document.querySelector('[name="dish-name"]'), 'Щи')
@@ -886,6 +913,18 @@ async function scenario() {
     'новое блюдо заводится формой, в свою категорию, с калорийностью',
     has(withShchi, '3 блюда') && has(withShchi, 'Щи · порция 350 г · 32,5 ккал/100 г'),
     line(withShchi, 'Щи'),
+  )
+  // Категории — под заголовками групп (Р-15): «Супы» из импорта — в «Первом»,
+  // «Напитки» без группы — последней группой; заголовок группы не кнопка.
+  const dishGroups = await run(`[...document.querySelectorAll('.dish-group')].map((el) => [
+    el.querySelector('.dish-group__title')?.textContent.trim(),
+    el.querySelector('.dish-group__title button') === null,
+    [...el.querySelectorAll('.fold__btn')].map((btn) => btn.textContent.trim()),
+  ])`)
+  check(
+    '«Блюда»: категории под заголовками групп, «Без группы» в конце, заголовок не сворачивается — Р-64',
+    JSON.stringify(dishGroups) === JSON.stringify([['Первое', true, ['Супы']], ['Без группы', true, ['Напитки']]]),
+    JSON.stringify(dishGroups),
   )
 
   // ─ Рецепт блюда (Р-39): заготовка по кнопке, текст сохраняется у блюда,
@@ -1438,14 +1477,39 @@ async function removeScenario() {
   const from = 'Завтраки прогона'
   const to = 'Выпечка прогона'
 
+  // Вкладка «Категории» — тапом по переключателю, в адресе `?v=categories`;
+  // «Назад» возвращает на «Блюда» (Р-64).
   await go('/dishes')
-  await unfold('Категории')
+  await act(`[...document.querySelectorAll('.screen-head .chip')].find((el) => el.textContent.trim() === 'Категории')?.click()`)
+  await sleep(700)
+  const categoriesTab = await run(`({
+    hash: location.hash,
+    form: document.querySelector('[name="category-name"]') !== null,
+    search: document.querySelector('.search') !== null,
+  })`)
   for (const name of [from, to]) {
     await act(`set(document.querySelector('[name="category-name"]'), ${JSON.stringify(name)})`)
     await sleep(200)
     await act(`byText('button', 'Добавить категорию')?.click()`)
     await sleep(700)
   }
+  await run('history.back()')
+  await sleep(700)
+  const backTab = await run(`({
+    hash: location.hash,
+    form: document.querySelector('[name="category-name"]') !== null,
+    pressed: document.querySelector('.screen-head .chip[aria-pressed="true"]')?.textContent.trim(),
+  })`)
+  check(
+    '«Блюда» → «Категории»: вкладка в адресе, без поиска блюд; «Назад» — снова «Блюда» — Р-64',
+    categoriesTab?.hash === '#/dishes?v=categories' &&
+      categoriesTab.form &&
+      !categoriesTab.search &&
+      backTab?.hash === '#/dishes' &&
+      !backTab.form &&
+      backTab.pressed === 'Блюда',
+    `${JSON.stringify(categoriesTab)}; после «Назад» ${JSON.stringify(backTab)}`,
+  )
   await unfold('Новое блюдо')
   for (const name of [gone, kept]) {
     await act(`set(document.querySelector('[name="dish-name"]'), ${JSON.stringify(name)})`)
@@ -1487,8 +1551,7 @@ async function removeScenario() {
   )
 
   // ─ Категория с блюдом удаляется только переносом: блюдо — в другой категории.
-  await go('/dishes')
-  await unfold('Категории')
+  await go('/dishes?v=categories')
   await act(`${rowOf(from)}?.querySelector('.cat__name').click()`)
   await sleep(500)
   await act(`[...(${rowOf(from)}?.querySelectorAll('.cat__remove button') ?? [])].find((el) => el.textContent.trim() === 'Удалить')?.click()`)
@@ -1498,6 +1561,7 @@ async function removeScenario() {
   await act(`[...(${rowOf(from)}?.querySelectorAll('button') ?? [])].find((el) => el.textContent.trim() === 'Перенести и удалить')?.click()`)
   await sleep(1000)
   const categoryNames = await run(`[...document.querySelectorAll('li.cat .cat__name')].map((el) => el.textContent.trim())`)
+  await go('/dishes')
   await act(`set(document.querySelector('.search'), 'прогона')`)
   await sleep(500)
   await act(`${rowOf(kept)}?.querySelector('.cat__name').click()`)
@@ -1851,8 +1915,7 @@ async function repeatScenario() {
   )
 
   // ─ «Блюда»: шаблоны по видам, с составом.
-  await go('/dishes')
-  await unfold('Шаблоны')
+  await go('/dishes?v=templates')
   const templates = await screen()
   check(
     '«Блюда» → «Шаблоны»: шаблоны дня и приёмов с составом',
@@ -2509,7 +2572,7 @@ async function dataScenario(file) {
   check('копия загрузилась через «Восстановить из копии»', loaded !== null, loaded?.[0] ?? restored.slice(0, 160))
 
   // Маршруты прибавляются вместе с экранами, по этапам.
-  const routes = ['/', '/dishes', '/settings', '/week', '/week?w=2026-03-09', '/?day=2026-03-10', '/feed', '/help']
+  const routes = ['/', '/dishes', '/dishes?v=templates', '/dishes?v=categories', '/settings', '/week', '/week?w=2026-03-09', '/?day=2026-03-10', '/feed', '/help']
 
   for (const route of routes) {
     await go(route)

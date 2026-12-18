@@ -73,6 +73,41 @@ export function archivedDishes(dishes: readonly Dish[]): Dish[] {
   return sortDishes(dishes).filter((dish) => dish.archived === true)
 }
 
+/** Категория на «Блюдах» с её блюдами. */
+export type CategoryDishes = { category: Category; dishes: Dish[] }
+
+/** Группа категорий на «Блюдах»: `name` — написание первой категории; null — «Без группы». */
+export type DishGroup = { name: string | null; categories: CategoryDishes[] }
+
+/**
+ * Категории «Блюд» под заголовками групп (Р-15, Р-64).
+ *
+ * Берутся живые категории, архивные тоже, — но только те, где есть блюда
+ * из `dishes`; группа без таких категорий не показывается. Порядок групп —
+ * по первой категории группы, внутри — по порядку категорий. Группа
+ * сравнивается как название (`normName`): «Супы» и «супы » — одна, заголовок —
+ * написание первой. Категории без группы — последней группой с `name: null`.
+ * Блюда без категории сюда не попадают: их блок на экране свой.
+ */
+export function dishGroups(categories: readonly Category[], dishes: readonly Dish[]): DishGroup[] {
+  const groups = new Map<string, DishGroup>()
+  const ungrouped: CategoryDishes[] = []
+  for (const category of sortCategories(categories)) {
+    const own = dishesOf(dishes, category.id)
+    if (own.length === 0) continue
+    const key = normName(category.group ?? '')
+    if (!key) {
+      ungrouped.push({ category, dishes: own })
+      continue
+    }
+    const group = groups.get(key) ?? { name: cleanName(category.group ?? ''), categories: [] }
+    group.categories.push({ category, dishes: own })
+    groups.set(key, group)
+  }
+  const list = [...groups.values()]
+  return ungrouped.length > 0 ? [...list, { name: null, categories: ungrouped }] : list
+}
+
 function nextOrder(categories: readonly Category[]): number {
   const live = categories.filter((category) => !category.deleted)
   return live.length === 0 ? 0 : Math.max(...live.map((category) => category.order)) + 1
