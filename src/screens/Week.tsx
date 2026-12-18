@@ -383,7 +383,7 @@ function NormEditor({
       <fieldset className="field norm__categories">
         <legend>Категории — день с записью любой из них в счёте</legend>
         {activeCategories(data.categories).length === 0 && (
-          <p className="muted">Категорий нет — заведите их на вкладке «Блюда».</p>
+          <p className="muted">Категорий нет — заведите их: «Блюда» → «Категории».</p>
         )}
         {groups.map((group) => (
           <div key={group.key}>

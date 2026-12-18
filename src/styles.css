@@ -342,6 +342,20 @@
   align-self: flex-start;
 }
 
+/* Группа категорий на «Блюдах» (Р-64): заголовок — не кнопка, не сворачивается;
+   крупнее и темнее заголовков категорий под ним, чтобы читался как раздел. */
+.dish-group {
+  margin-bottom: 1.25rem;
+}
+
+.dish-group__title {
+  margin: 0.75rem 0 0;
+  font-size: 1rem;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+}
+
 /* «Удалить» и выбор, куда перенести блоки, — отдельной строкой под кнопками. */
 .cat__remove {
   display: flex;

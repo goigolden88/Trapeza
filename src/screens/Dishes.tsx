@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import { plural } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
@@ -12,6 +12,7 @@ import {
   createCategory,
   createDish,
   dishesOf,
+  dishGroups,
   intakeUsing,
   moveCategory,
   removeCategoryPlan,
@@ -49,16 +50,54 @@ function count(n: number, forms: [string, string, string]): string {
   return `${n} ${plural(n, forms)}`
 }
 
+/** Вкладка «Блюд» (Р-64): `?v=` в адресе; без параметра — блюда. */
+type View = 'dishes' | 'templates' | 'categories'
+
+const VIEWS: readonly { view: View; label: string }[] = [
+  { view: 'dishes', label: 'Блюда' },
+  { view: 'templates', label: 'Шаблоны' },
+  { view: 'categories', label: 'Категории' },
+]
+
+function viewOf(param: string | null): View {
+  return param === 'templates' || param === 'categories' ? param : 'dishes'
+}
+
+/** Переключатель «Блюда · Шаблоны · Категории» — тем же видом, что «Неделя / Месяц» (Р-61, Р-64). */
+function ViewToggle({ view, onChange }: { view: View; onChange: (view: View) => void }) {
+  return (
+    <div className="chips" role="group" aria-label="Блюда, шаблоны или категории">
+      {VIEWS.map((each) => (
+        <button
+          key={each.view}
+          type="button"
+          className={each.view === view ? 'chip chip--on' : 'chip'}
+          aria-pressed={each.view === view}
+          onClick={() => onChange(each.view)}
+        >
+          {each.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 /**
  * Экран «Блюда»: справочник блюд и категорий (Р-02, Р-12).
  *
- * Блюда — по категориям, свёрнутыми блоками: категорий два десятка, и экран
- * читается как оглавление. Поиск показывает найденное плоским списком и
- * называет, сколько найдено из скольких (Р-01). Категории и архив —
- * отдельными блоками внизу: в них заходят редко.
+ * Три вкладки (Р-64): «Блюда» — справочник читается как оглавление, когда
+ * в нём одно — блюда; шаблоны и правка категорий нужны редко и стоят на
+ * своих вкладках. Вкладка — `?v=` в адресе: «Назад» и обновление её держат.
+ *
+ * Блюда — по категориям, свёрнутыми блоками, категории — под заголовками
+ * своих групп (Р-15). Заголовок группы не сворачивается: иначе до блюда два
+ * тапа вместо одного. Поиск показывает найденное плоским списком и называет,
+ * сколько найдено из скольких (Р-01).
  */
 export function Dishes() {
   const food = useFood()
+  const [params, setParams] = useSearchParams()
+  const view = viewOf(params.get('v'))
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const { data } = food
@@ -75,14 +114,17 @@ export function Dishes() {
   }
 
   const dishes = activeDishes(data.dishes)
-  const categories = sortCategories(data.categories)
-  const known = new Set(categories.map((each) => each.id))
+  const known = new Set(sortCategories(data.categories).map((each) => each.id))
   const loose = dishes.filter((dish) => !dish.categoryId || !known.has(dish.categoryId))
+
+  // Новая запись в истории: «Назад» возвращает на прежнюю вкладку.
+  const show = (next: View) => setParams(next === 'dishes' ? {} : { v: next })
 
   return (
     <>
       <header className="screen-head">
         <h1>Блюда</h1>
+        <ViewToggle view={view} onChange={show} />
         {food.status === 'ready' && (
           <p className="muted">
             {count(dishes.length, FORMS.dish)} · {count(activeCategories(data.categories).length, FORMS.category)}
@@ -93,8 +135,35 @@ export function Dishes() {
       {food.status === 'failed' && <p className="error">Блюда не прочитались: {food.error}</p>}
       {error && <p className="error">{error}</p>}
 
-      {food.status === 'ready' && (
+      {food.status === 'ready' && view === 'templates' && (
+        <section className="block">
+          <Templates data={data} save={save} />
+        </section>
+      )}
+
+      {food.status === 'ready' && view === 'categories' && (
         <>
+          <section className="block">
+            <Categories data={data} save={save} />
+          </section>
+          <ArchivedCategories data={data} save={save} />
+        </>
+      )}
+
+      {food.status === 'ready' && view === 'dishes' && (
+        <>
+          {dishes.length > 0 && (
+            <input
+              className="search"
+              type="search"
+              name="dish-search"
+              placeholder="Найти блюдо"
+              aria-label="Найти блюдо"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          )}
+
           <NewDish data={data} save={save} />
 
           {dishes.length === 0 ? (
@@ -105,64 +174,35 @@ export function Dishes() {
                 чтобы ИИ собрал список из ваших заметок или таблицы.
               </p>
             </section>
+          ) : normName(query) ? (
+            <Found dishes={dishes} data={data} query={query} save={save} />
           ) : (
             <>
-              <input
-                className="search"
-                type="search"
-                name="dish-search"
-                placeholder="Найти блюдо"
-                aria-label="Найти блюдо"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-
-              {normName(query) ? (
-                <Found dishes={dishes} data={data} query={query} save={save} />
-              ) : (
-                <>
-                  {categories
-                    .filter((category) => dishesOf(dishes, category.id).length > 0)
-                    .map((category) => (
-                      <Fold
-                        key={category.id}
-                        id={`dishes:cat:${category.id}`}
-                        title={category.archived ? `${category.name} (в архиве)` : category.name}
-                        summary={dishesOf(dishes, category.id).length}
-                        folded
-                      >
-                        <DishList dishes={dishesOf(dishes, category.id)} data={data} save={save} />
-                      </Fold>
-                    ))}
-                  {loose.length > 0 && (
-                    <Fold id="dishes:loose" title="Без категории" summary={loose.length} folded>
-                      <DishList dishes={loose} data={data} save={save} />
+              {dishGroups(data.categories, dishes).map((group) => (
+                <section key={group.name ?? ''} className="dish-group">
+                  <h2 className="dish-group__title">{group.name ?? 'Без группы'}</h2>
+                  {group.categories.map(({ category, dishes: own }) => (
+                    <Fold
+                      key={category.id}
+                      id={`dishes:cat:${category.id}`}
+                      title={category.archived ? `${category.name} (в архиве)` : category.name}
+                      summary={own.length}
+                      folded
+                    >
+                      <DishList dishes={own} data={data} save={save} />
                     </Fold>
-                  )}
-                </>
+                  ))}
+                </section>
+              ))}
+              {loose.length > 0 && (
+                <Fold id="dishes:loose" title="Без категории" summary={loose.length} folded>
+                  <DishList dishes={loose} data={data} save={save} />
+                </Fold>
               )}
             </>
           )}
 
-          <Fold
-            id="dishes:templates"
-            title="Шаблоны"
-            summary={data.templates.filter((template) => !template.deleted).length}
-            folded
-          >
-            <Templates data={data} save={save} />
-          </Fold>
-
-          <Fold
-            id="dishes:categories"
-            title="Категории"
-            summary={activeCategories(data.categories).length}
-            folded
-          >
-            <Categories data={data} save={save} />
-          </Fold>
-
-          <Archive data={data} save={save} />
+          <ArchivedDishes data={data} save={save} />
         </>
       )}
     </>
@@ -663,8 +703,8 @@ function Categories({ data, save }: { data: Data; save: Save }) {
   return (
     <>
       <p className="muted">
-        Порядок категорий — порядок в итогах дня и в выборе блюда в приёме. Группа сворачивает категории в сводках: «Супы обычные» и «Супы
-        особые» — в «Супы».
+        Порядок категорий — порядок в итогах дня и в выборе блюда в приёме. Группа собирает категории в сводках и на вкладке «Блюда»: «Супы
+        обычные» и «Супы особые» — в «Супы».
       </p>
       <ul className="plain">
         {list.map((category, index) => (
@@ -860,31 +900,47 @@ function RemoveCategory({ category, data, save }: { category: Category; data: Da
 
 // ─── Архив ─────────────────────────────────────────────────────────────────
 
-function Archive({ data, save }: { data: Data; save: Save }) {
+const ARCHIVE_NOTE = 'Архивное не предлагается при записи, но остаётся в истории и итогах.'
+
+/** Архивные блюда — внизу вкладки «Блюда» (Р-64). */
+function ArchivedDishes({ data, save }: { data: Data; save: Save }) {
   const dishes = archivedDishes(data.dishes)
-  const categories = archivedCategories(data.categories)
-  if (dishes.length === 0 && categories.length === 0) return null
+  if (dishes.length === 0) return null
 
   return (
-    <Fold id="dishes:archive" title="Архив" summary={dishes.length + categories.length} folded>
-      <p className="muted">Архивное не предлагается при записи, но остаётся в истории и итогах.</p>
+    <Fold id="dishes:archive" title="Архив" summary={dishes.length} folded>
+      <p className="muted">{ARCHIVE_NOTE}</p>
+      <ul className="plain">
+        {dishes.map((dish) => (
+          <li key={dish.id} className="cat__head">
+            <span className="cat__name">{dish.name}</span>
+            <button type="button" className="btn" onClick={() => void save(() => db.put('dishes', { ...dish, archived: false }))}>
+              Вернуть
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Fold>
+  )
+}
+
+/** Архивные категории — внизу вкладки «Категории» (Р-64). */
+function ArchivedCategories({ data, save }: { data: Data; save: Save }) {
+  const categories = archivedCategories(data.categories)
+  if (categories.length === 0) return null
+
+  return (
+    <Fold id="dishes:archive:categories" title="Архив" summary={categories.length} folded>
+      <p className="muted">{ARCHIVE_NOTE}</p>
       <ul className="plain">
         {categories.map((category) => (
           <li key={category.id} className="cat__head">
-            <span className="cat__name">Категория «{category.name}»</span>
+            <span className="cat__name">{category.name}</span>
             <button
               type="button"
               className="btn"
               onClick={() => void save(() => db.put('categories', restoreCategory(data.categories, category)))}
             >
-              Вернуть
-            </button>
-          </li>
-        ))}
-        {dishes.map((dish) => (
-          <li key={dish.id} className="cat__head">
-            <span className="cat__name">{dish.name}</span>
-            <button type="button" className="btn" onClick={() => void save(() => db.put('dishes', { ...dish, archived: false }))}>
               Вернуть
             </button>
           </li>
