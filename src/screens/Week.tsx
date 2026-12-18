@@ -13,6 +13,7 @@ import {
   type DateStr,
 } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
+import { useOnce } from '../shared/ui/once.ts'
 import type { Category, Norm, Skip } from '../app/model.ts'
 import { activeCategories, sortCategories } from '../modules/food/catalog.ts'
 import {
@@ -332,6 +333,8 @@ function NormEditor({
 }) {
   const [input, setInput] = useState<NormInput>(() => normInput(norm))
   const [problem, setProblem] = useState('')
+  // Двойной тап по «Сохранить» не заводит вторую такую же норму (Я-49 «FamilyCore»).
+  const { busy, once } = useOnce()
   // Категория в архиве видна, только если уже стоит в норме.
   const shown = sortCategories(data.categories).filter(
     (category) => !category.archived || input.categoryIds.includes(category.id),
@@ -365,7 +368,7 @@ function NormEditor({
       noValidate
       onSubmit={(event) => {
         event.preventDefault()
-        void submit()
+        void once(submit)
       }}
     >
       <label className="field">
@@ -446,7 +449,7 @@ function NormEditor({
         <button type="button" className="btn" onClick={onDone}>
           Отмена
         </button>
-        <button type="submit" className="btn btn--primary">
+        <button type="submit" className="btn btn--primary" disabled={busy}>
           Сохранить
         </button>
       </div>

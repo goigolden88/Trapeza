@@ -42,6 +42,7 @@ import {
 import { weekRoute } from '../modules/food/week.ts'
 import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { useOnce } from '../shared/ui/once.ts'
 import { IosNote } from '../shared/ui/Install.tsx'
 import { useNow } from '../shared/ui/useNow.ts'
 import { syncDot } from '../shared/ui/syncDot.ts'
@@ -551,6 +552,9 @@ function Repeat({
   save: Save
   onNote: (text: string) => void
 }) {
+  // Двойной тап не пишет приём дважды: второй успевает раньше, чем экран
+  // перечитает базу (Я-49 «FamilyCore»). Так же — у шаблонов и «Как обычно?».
+  const { busy, once } = useOnce()
   const previous = previousMeal(intake, meal, day)
   const items = previous ? repeatItems(previous.records, records) : []
   if (!previous || items.length === 0) return null
@@ -564,7 +568,7 @@ function Repeat({
   }
 
   return (
-    <button type="button" className="link-btn meal__repeat" onClick={() => void apply()}>
+    <button type="button" className="link-btn meal__repeat" disabled={busy} onClick={() => void once(apply)}>
       Как {when}: {names}
     </button>
   )
@@ -740,6 +744,7 @@ function Usual({
 }) {
   // Строка, у которой открыта причина «Не было», — ключ `skipKey`.
   const [asking, setAsking] = useState<string | null>(null)
+  const { busy, once } = useOnce()
 
   const skipped = skippedKeys(data.skips, data.intake)
   const rows = unansweredMeals(data.intake, today, current, skipped, mains).flatMap((row) => {
@@ -777,7 +782,12 @@ function Usual({
                 <SkipForm onCancel={() => setAsking(null)} onDone={(reason) => skip(row, reason)} />
               ) : (
                 <div className="row row--wrap">
-                  <button type="button" className="btn btn--primary usual__yes" onClick={() => void accept(row)}>
+                  <button
+                    type="button"
+                    className="btn btn--primary usual__yes"
+                    disabled={busy}
+                    onClick={() => void once(() => accept(row))}
+                  >
                     {offerText(row.offer, row.meal, dishes)}
                   </button>
                   <button type="button" className="btn" onClick={() => setAsking(key)}>
@@ -819,6 +829,7 @@ function MealTemplates({
   save: Save
   onNote: (text: string) => void
 }) {
+  const { busy, once } = useOnce()
   const offers = templatesOf(templates, meal).flatMap((template) => {
     const { add } = applyTemplate(template, records, [meal], dishes)
     return add.length > 0 ? [{ template, add }] : []
@@ -831,7 +842,13 @@ function MealTemplates({
   }
 
   return offers.map(({ template, add }) => (
-    <button key={template.id} type="button" className="link-btn meal__repeat" onClick={() => void apply(template, add)}>
+    <button
+      key={template.id}
+      type="button"
+      className="link-btn meal__repeat"
+      disabled={busy}
+      onClick={() => void once(() => apply(template, add))}
+    >
       «{template.name}»: {dishNames(add, dishes)}
     </button>
   ))
@@ -859,6 +876,7 @@ function DayTemplates({
   save: Save
   onNote: (text: string) => void
 }) {
+  const { busy, once } = useOnce()
   const offers = templatesOf(templates, 'day').flatMap((template) => {
     const applied = applyTemplate(template, records, allowed, dishes)
     return applied.add.length > 0 ? [{ template, ...applied }] : []
@@ -882,7 +900,8 @@ function DayTemplates({
           key={template.id}
           type="button"
           className="link-btn meal__repeat"
-          onClick={() => void apply(template, add, later)}
+          disabled={busy}
+          onClick={() => void once(() => apply(template, add, later))}
         >
           День по шаблону «{template.name}»: {mealList(mealsOf(add))}
         </button>
@@ -912,6 +931,8 @@ function SaveTemplate({
 }) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState(() => defaultTemplateName(kind))
+  // Двойной тап по «Сохранить» не заводит второй такой же шаблон.
+  const { busy, once } = useOnce()
   const label = kind === 'day' ? 'Сохранить день как шаблон' : 'Сохранить как шаблон'
 
   if (!open) {
@@ -943,7 +964,7 @@ function SaveTemplate({
       noValidate
       onSubmit={(event) => {
         event.preventDefault()
-        void submit()
+        void once(submit)
       }}
     >
       <label className="field">
@@ -960,7 +981,7 @@ function SaveTemplate({
         <button type="button" className="btn" onClick={() => setOpen(false)}>
           Отмена
         </button>
-        <button type="submit" className="btn btn--primary" disabled={!check.ok && !replacing}>
+        <button type="submit" className="btn btn--primary" disabled={busy || (!check.ok && !replacing)}>
           {replacing ? 'Заменить состав' : 'Сохранить'}
         </button>
       </div>
@@ -997,6 +1018,9 @@ function DishPicker({
   onNote: (text: string) => void
 }) {
   const [query, setQuery] = useState('')
+  // Только «Завести и записать»: тап по блюду не защищается — повторный тап
+  // прибавляет порцию (Р-20).
+  const { busy, once } = useOnce()
   const present = new Set(records.map((record) => record.dishId))
   const key = normName(query)
   const sections = pickSections(live, categories, intake, meal, day)
@@ -1070,7 +1094,7 @@ function DishPicker({
             Найдено {sectionsSize(found)} из {live.length}
           </p>
           {offer && (
-            <button type="button" className="btn pick__new" onClick={() => void addAndTap()}>
+            <button type="button" className="btn pick__new" disabled={busy} onClick={() => void once(addAndTap)}>
               {offer.kind === 'restore'
                 ? `Вернуть «${offer.dish.name}» из архива и записать`
                 : `Завести «${offer.name}» и записать`}
