@@ -134,7 +134,7 @@ export function createCategory(
 }
 
 /** Свойства блюда, кроме названия. */
-export type DishFields = Pick<Dish, 'categoryId' | 'portionGrams' | 'kcal100' | 'kcalPortion' | 'recipe'>
+export type DishFields = Pick<Dish, 'categoryId' | 'portionGrams' | 'kcal100' | 'kcalPortion' | 'recipe' | 'ingredients'>
 
 /** Новое блюдо. Название проверено `nameProblem`; на месте надгробия оживает. */
 export function createDish(dishes: readonly Dish[], name: string, suffix: string, fields: DishFields = {}): Dish {
@@ -144,6 +144,7 @@ export function createDish(dishes: readonly Dish[], name: string, suffix: string
   if (fields.kcal100 !== undefined) dish.kcal100 = fields.kcal100
   if (fields.kcalPortion !== undefined) dish.kcalPortion = fields.kcalPortion
   if (fields.recipe !== undefined) dish.recipe = fields.recipe
+  if (fields.ingredients !== undefined) dish.ingredients = fields.ingredients
   return dish
 }
 
@@ -298,8 +299,17 @@ function latestOf<T extends Named & { updatedAt: string }>(group: readonly T[]):
 
 /** Содержимое категории — всё, кроме `Base` и `movedTo`. */
 const CATEGORY_CONTENT = ['name', 'order', 'group', 'archived'] as const
-/** Содержимое блюда. Рецепт — тоже содержимое (Р-07). */
-const DISH_CONTENT = ['name', 'categoryId', 'portionGrams', 'kcal100', 'kcalPortion', 'recipe', 'archived'] as const
+/** Содержимое блюда. Рецепт и состав — тоже содержимое (Р-07, Р-66). */
+const DISH_CONTENT = [
+  'name',
+  'categoryId',
+  'portionGrams',
+  'kcal100',
+  'kcalPortion',
+  'recipe',
+  'ingredients',
+  'archived',
+] as const
 
 /** Значение поля для сравнения: архив «нет» и отсутствие поля — одно и то же. */
 function contentOf(value: unknown, field: PropertyKey): unknown {
