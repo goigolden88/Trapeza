@@ -855,6 +855,46 @@ async function scenario() {
     counts(imported).join('; ') === 'Категории 2; Блюда 2; Записи еды 3',
     counts(imported).join('; '),
   )
+
+  // ─ Р-66: тот же импорт дописывает заведённым блюдам пустой состав; повтор
+  // файла — дописывать нечего. Состав виден в карточке борща ниже, на «Блюдах».
+  const fillText = JSON.stringify({
+    format: 'trapeza-import',
+    version: 1,
+    dishes: [
+      {
+        name: 'Борщ',
+        ingredients: [
+          { product: 'Свёкла', amount: 100, unit: 'г', aisle: 'Овощи и фрукты' },
+          { product: 'Соль', aisle: 'Бакалея' },
+        ],
+      },
+      { name: 'Компот', ingredients: [] },
+    ],
+  })
+  const parse = async () => {
+    await act(`
+      set(document.querySelector('.import__text'), ${JSON.stringify(fillText)})
+      byText('button', 'Разобрать')?.click()
+    `)
+    await sleep(700)
+    return screen()
+  }
+  const fillPlan = await parse()
+  await act(`startsWith('button', 'Загрузить')?.click()`)
+  await sleep(1000)
+  const filledNote = await screen()
+  const fillAgain = await parse()
+  await act(`byText('button', 'Отмена')?.click()`)
+  await sleep(300)
+  check(
+    'импорт дописывает пустой состав заведённым блюдам, повтор файла — «Добавлять нечего» — Р-66',
+    has(fillPlan, 'Изменится: 2 блюда') &&
+      has(filledNote, 'Загружено записей: 2') &&
+      has(fillAgain, 'Добавлять нечего') &&
+      has(fillAgain, 'пропущено, не перезаписано: 2'),
+    `${line(fillPlan, 'Изменится')}; ${line(filledNote, 'Загружено')}; ${line(fillAgain, 'пропущено')}`,
+  )
   await unfold('Как подготовить файл')
   await unfold('Показать промпт')
   const prompt = await screen()
@@ -977,6 +1017,39 @@ async function scenario() {
       promptText.includes('«Щи»') &&
       promptText.includes('≈ N ккал на 100 г'),
     `заготовка ${JSON.stringify(template.slice(0, 20))}; сохранено ${savedRecipe === recipeText}; ${line(withRecipe, 'Щи ·')}; промпт ${JSON.stringify(promptText.slice(0, 60))}`,
+  )
+
+  // ─ Состав блюда (Р-66), дописанный импортом выше: в списке — пометка,
+  // в карточке — строки на чтение с отделом; `[]` — «Не готовится дома».
+  // До слияния с «БОРЩом» ниже: его поздняя правка — без состава.
+  const card = async (name) => {
+    await act(`startsWith('.cat__name', ${JSON.stringify(name)})?.click()`)
+    await sleep(500)
+    // Блок «Состав на порцию» именно этого блюда: открытой может быть и другая карточка.
+    const text = await act(`
+      const row = startsWith('.cat__name', ${JSON.stringify(name)})?.closest('.cat')
+      const fold = [...(row?.querySelectorAll('.fold__btn') ?? [])].find((el) => el.textContent.trim() === 'Состав на порцию')
+      return fold?.closest('section')?.innerText ?? ''
+    `)
+    await act(`startsWith('.cat__name', ${JSON.stringify(name)})?.click()`)
+    await sleep(400)
+    return text
+  }
+  await unfold('Напитки')
+  await unfold('Без категории')
+  const withIngredients = await screen()
+  const borschCard = await card('Борщ')
+  const compotCard = await card('Компот')
+  check(
+    'состав: в списке «· состав», в карточке борща строки с отделом, у компота «Не готовится дома» — Р-66',
+    has(line(withIngredients, 'Борщ'), '· состав') &&
+      has(line(withIngredients, 'Компот'), '· состав') &&
+      !has(line(withIngredients, 'Щи'), '· состав') &&
+      has(borschCard, 'Свёкла — 100 г') &&
+      has(borschCard, 'Овощи и фрукты') &&
+      has(borschCard, 'Соль — по вкусу') &&
+      has(compotCard, 'Не готовится дома — в покупки не входит'),
+    `${line(withIngredients, 'Борщ')}; ${line(withIngredients, 'Компот')}; ${line(borschCard, 'Свёкла')}; ${line(compotCard, 'дома')}`,
   )
 
   // ─ Слияние одноимённых (Р-12): «БОРЩ» с другого устройства, пришедший

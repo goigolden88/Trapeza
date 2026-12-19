@@ -338,4 +338,20 @@ describe('слияние одноимённых — Р-12', () => {
     const plan = reconcilePlan(data({ dishes: [a, b] }))
     expect(plan.dishes.find((each) => each.id === a.id)).not.toHaveProperty('archived')
   })
+
+  it('состав — содержимое блюда: переходит к оставшейся, как рецепт (Р-66)', () => {
+    const ingredients = [{ product: 'Свёкла', amount: 100, unit: 'g' as const, aisle: 'produce' as const }]
+    const a = dish('Борщ')
+    const b = dish('борщ', { id: 'dish:борщ:01', updatedAt: later, recipe: 'Порций: 4', ingredients })
+    const plan = reconcilePlan(data({ dishes: [a, b] }))
+    expect(plan.dishes).toContainEqual({ ...a, name: 'борщ', recipe: 'Порций: 4', ingredients })
+    expect(plan.dishes).toContainEqual({ ...b, deleted: true, movedTo: a.id })
+  })
+
+  it('пустой состав `[]` поздней правки тоже переходит: «не готовится дома» — заполнено', () => {
+    const a = dish('Шаурма', { ingredients: [{ product: 'Лаваш' }] })
+    const b = dish('шаурма', { id: 'dish:шаурма:01', updatedAt: later, ingredients: [] })
+    const plan = reconcilePlan(data({ dishes: [a, b] }))
+    expect(plan.dishes.find((each) => each.id === a.id)?.ingredients).toEqual([])
+  })
 })

@@ -94,6 +94,13 @@ describe('форма блюда', () => {
     expect(Object.keys(cleared)).not.toContain('recipe')
   })
 
+  it('правка в форме состав не стирает: полей состава в форме нет (Р-66)', () => {
+    const ingredients = [{ product: 'Свёкла', amount: 100, unit: 'g' as const }]
+    const changes = { name: 'Борщ', categoryId: undefined, portionGrams: 250, kcal100: undefined, kcalPortion: undefined, recipe: undefined }
+    expect(applyDish({ ...borsch, ingredients }, changes).ingredients).toEqual(ingredients)
+    expect(applyDish({ ...borsch, ingredients: [] }, changes).ingredients).toEqual([])
+  })
+
   it('строка свойств', () => {
     expect(dishFacts(borsch)).toBe('порция 300 г · 49,5 ккал/100 г')
     expect(dishFacts(kissel)).toBe('')

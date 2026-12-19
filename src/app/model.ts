@@ -52,10 +52,32 @@ export type Dish = Base & {
   kcalPortion?: number
   /** рецепт — один текст по заготовке (Р-39); необязательное поле — без миграции */
   recipe?: string
+  /**
+   * состав на одну порцию (Р-66); нет — «состав не заполнен», `[]` — «покупать
+   * нечего»: кафе, фастфуд, доставка. Необязательное поле — без миграции
+   */
+  ingredients?: Ingredient[]
   archived?: boolean
   /** у надгробия: куда слито (Р-12) */
   movedTo?: string
 }
+
+/** Строка состава блюда (Р-66). Продукт — текст, не ссылка на блюдо */
+export type Ingredient = {
+  product: string
+  /** сколько на одну порцию, больше нуля; нет — «по вкусу», в суммы не идёт */
+  amount?: number
+  /** при `amount` обязательна */
+  unit?: Unit
+  /** нет — «Прочее» */
+  aisle?: Aisle
+}
+
+/** Единица состава: граммы, миллилитры, штуки (Р-66) */
+export type Unit = 'g' | 'ml' | 'pcs'
+
+/** Отдел магазина (Р-66); подписи — `modules/food/ingredients.ts` */
+export type Aisle = 'produce' | 'meat' | 'dairy' | 'grocery' | 'bakery' | 'frozen' | 'drinks' | 'sweets' | 'other'
 
 /** Шаблон приёма — «обычный завтрак» — или дня — «обычный день». Заводится из записанного (Р-08, Р-28) */
 export type Template = Base & {

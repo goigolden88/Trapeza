@@ -21,6 +21,7 @@ import {
   sortCategories,
 } from '../modules/food/catalog.ts'
 import { applyDish, dishFacts, dishInput, nameProblemText, readDish, type DishInput } from '../modules/food/forms.ts'
+import { aisleName, ingredientText, NOT_AT_HOME, PRODUCT_FORMS } from '../modules/food/ingredients.ts'
 import { FORMS, MEAL_NAMES, MEALS } from '../modules/food/labels.ts'
 import { cleanName, nameProblem, normName } from '../modules/food/names.ts'
 import { RECIPE_TEMPLATE, recipePrompt } from '../modules/food/recipe.ts'
@@ -430,6 +431,8 @@ function DishRow({
           {facts ? <span className="muted"> · {facts}</span> : <span className="muted"> · ккал не известны</span>}
           {/* Рецепт виден по списку, а не только внутри формы (Р-39). */}
           {dish.recipe && <span className="muted"> · рецепт</span>}
+          {/* Состав — и пустой: «не готовится дома» тоже заполнено (Р-66). */}
+          {dish.ingredients !== undefined && <span className="muted"> · состав</span>}
         </button>
       </div>
       {open && <DishEditor dish={dish} data={data} save={save} onDone={onToggle} />}
@@ -462,6 +465,7 @@ function DishEditor({ dish, data, save, onDone }: { dish: Dish; data: Data; save
         }}
       >
         <DishFields input={input} categories={data.categories} onChange={setInput} where="edit" />
+        <DishIngredients dish={dish} />
         {problem && <p className="error">{problem}</p>}
         <div className="form__actions">
           <button type="button" className="btn" onClick={() => void save(() => db.put('dishes', { ...dish, archived: true }))}>
@@ -474,6 +478,36 @@ function DishEditor({ dish, data, save, onDone }: { dish: Dish; data: Data; save
       </form>
       <RemoveDish dish={dish} data={data} save={save} />
     </div>
+  )
+}
+
+/**
+ * Состав блюда — только на чтение (Р-66): правка руками — отдельной задачей.
+ * Поля нет — ничего; `[]` — «не готовится дома».
+ */
+function DishIngredients({ dish }: { dish: Dish }) {
+  const list = dish.ingredients
+  if (list === undefined) return null
+  return (
+    <Fold
+      id="dishes:edit:ingredients"
+      title="Состав на порцию"
+      summary={list.length === 0 ? 'не готовится дома' : count(list.length, PRODUCT_FORMS)}
+      sub
+    >
+      {list.length === 0 ? (
+        <p className="muted">{NOT_AT_HOME}</p>
+      ) : (
+        <ul className="ingredients">
+          {list.map((ingredient, index) => (
+            <li key={index}>
+              {ingredientText(ingredient)}
+              <span className="muted ingredients__aisle">{aisleName(ingredient)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Fold>
   )
 }
 
