@@ -48,8 +48,8 @@ export function weekdayWindow(monday: DateStr, today: DateStr): Period {
   return { from: addDays(last, -WEEK_DAYS * (WEEKDAY_WEEKS - 1)), to: addDays(last, WEEK_DAYS - 1) }
 }
 
-/** Живое блюдо по цепочке слияний (Р-12). Кольцо — где остановились. */
-function liveDish(dishes: ReadonlyMap<string, Dish>, id: string): Dish | undefined {
+/** Живое блюдо по цепочке слияний (Р-12). Кольцо — где остановились. Берут и «Покупки». */
+export function liveDish(dishes: ReadonlyMap<string, Dish>, id: string): Dish | undefined {
   const seen = new Set<string>()
   let dish = dishes.get(id)
   while (dish?.deleted && dish.movedTo !== undefined && !seen.has(dish.id)) {

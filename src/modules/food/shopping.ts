@@ -1,0 +1,352 @@
+/**
+ * «Покупки» (Р-67): что купить на период — из того, что обычно ем.
+ *
+ * Без ИИ: средняя частота блюд за `SHOPPING_WEEKS` полных недель до текущей
+ * × состав блюда (Р-66), суммы по продукту и единице, группы по отделам
+ * магазина. Кафе, фастфуд (`ingredients: []`) и блюда без состава в список
+ * не входят — итог называет, сколько их (Р-01).
+ *
+ * Чистые функции, без React и без базы. «Всегда дома» и «куплено» — ключи
+ * настроек устройства, здесь только их смысл.
+ */
+
+import { addDays, daysBetween, formatDate, isDateStr, plural, weekStart, type DateStr, type Period } from '../../shared/core/dates.ts'
+import type { Aisle, Dish, Intake, Unit } from '../../app/model.ts'
+import { AISLE_NAMES, AISLES, DEFAULT_AISLE, UNIT_NAMES, UNITS } from './ingredients.ts'
+import { FORMS, formatNumber } from './labels.ts'
+import { normName } from './names.ts'
+import { WEEK_DAYS } from './norms.ts'
+import { recordPortions } from './summary.ts'
+import { liveDish } from './weekdays.ts'
+
+/** Окно — столько полных недель (пн–вс) до текущей. */
+export const SHOPPING_WEEKS = 4
+
+/** Дней учёта в окне меньше — «мало данных». */
+export const SHOPPING_MIN_DAYS = WEEK_DAYS
+
+/** На сколько дней список: чипы периода по порядку. */
+export const SHOPPING_PERIODS: readonly number[] = [3, WEEK_DAYS, 2 * WEEK_DAYS]
+
+/** Период по умолчанию — неделя. */
+export const DEFAULT_SHOPPING_DAYS = WEEK_DAYS
+
+/** Граммы и миллилитры округляются вверх до стольких. */
+export const ROUND_STEP = 10
+
+/** С этого числа граммы — в килограммах, миллилитры — в литрах. */
+export const BIG_FROM = 1000
+
+/** Знаков после запятой у килограммов и литров. */
+const BIG_DIGITS = 1
+
+/** Крупная единица и её подпись. */
+const BIG_UNIT_NAMES: { readonly [U in Unit]?: string } = { g: 'кг', ml: 'л' }
+
+/** Настройка устройства: продукты «всегда дома» — ключи названий без единицы. */
+export const HOME_KEY = 'shoppingHome'
+
+/** Настройка устройства: отмеченное «куплено» — ключи строк списка. */
+export const BOUGHT_KEY = 'shoppingBought'
+
+/** Погрешность дробей: 600,0000001 г — это 600, а не 610. */
+const EPS = 1e-6
+
+// ─── Окно ──────────────────────────────────────────────────────────────────
+
+/** Окно расчёта: `SHOPPING_WEEKS` полных недель, кончая воскресеньем перед неделей `today`. */
+export function shoppingWindow(today: DateStr): Period {
+  const monday = weekStart(today)
+  return { from: addDays(monday, -WEEK_DAYS * SHOPPING_WEEKS), to: addDays(monday, -1) }
+}
+
+// ─── Расчёт ────────────────────────────────────────────────────────────────
+
+/** Ключ продукта без единицы: регистр, «ё» и пробелы не в счёт. По нему — «всегда дома». */
+export function productKey(product: string): string {
+  return normName(product)
+}
+
+/** Ключ строки списка: продукт и единица; «по вкусу» — без единицы. По нему — «куплено». */
+export function lineKey(product: string, unit?: Unit): string {
+  return `${productKey(product)}|${unit ?? ''}`
+}
+
+export type ShoppingLine = {
+  /** Продукт и единица — `lineKey`. */
+  key: string
+  /** Продукт без единицы — `productKey`. */
+  home: string
+  /** Самое частое написание среди строк состава. */
+  product: string
+  /** Нет — «по вкусу»: строка без числа. */
+  unit?: Unit
+  /** Сколько в среднем на день учёта; нет — «по вкусу». */
+  perDay?: number
+  aisle: Aisle
+}
+
+export type ShoppingGroup = { aisle: Aisle; lines: ShoppingLine[] }
+
+/** Блюдо окна без состава: на «Блюда» — по названию. */
+export type MissingDish = { id: string; name: string }
+
+export type Shopping = {
+  window: Period
+  /** Дней в окне. */
+  windowDays: number
+  /** Дней учёта в окне: с хоть одной живой записью еды. */
+  logged: number
+  /** Отделы в порядке `AISLES`, внутри — по алфавиту; без «всегда дома». */
+  groups: ShoppingGroup[]
+  /** Продукты списка, убранные «всегда дома», — по одному на название. */
+  home: { key: string; product: string }[]
+  /** Блюд окна с составом `[]` — не готовятся дома. */
+  notAtHome: number
+  /** Блюда окна без состава, по названию. */
+  missing: MissingDish[]
+}
+
+/** Сумма строки списка: продукт и единица. */
+type Tally = { name: string; unit?: Unit; total: number }
+
+/** Что известно о продукте по строкам состава — на все его единицы сразу. */
+type Product = { spellings: Map<string, number>; aisles: Map<Aisle, number>; measured: boolean }
+
+/** Самое частое; при равенстве — первое по `tie`. */
+function mostFrequent<T>(counts: ReadonlyMap<T, number>, tie: (a: T, b: T) => number): T | undefined {
+  let best: T | undefined
+  let bestCount = 0
+  for (const [value, count] of counts) {
+    if (best === undefined || count > bestCount || (count === bestCount && tie(value, best) < 0)) {
+      best = value
+      bestCount = count
+    }
+  }
+  return best
+}
+
+const byName = (a: string, b: string) => a.localeCompare(b, 'ru')
+
+/** С заглавной ли: в списке «Укроп» читается лучше, чем «укроп». */
+const capital = (text: string) => (text !== text.toLocaleLowerCase('ru') && text[0] === text[0]?.toLocaleUpperCase('ru') ? 1 : 0)
+
+/** Написание при равной частоте: с заглавной, затем по алфавиту. */
+const bySpelling = (a: string, b: string) => capital(b) - capital(a) || byName(a, b)
+
+/**
+ * Список покупок (Р-67). Каждая живая запись окна даёт порции записи
+ * (`recordPortions`, Р-18; блюдо — живое по цепочке слияний, Р-12) × количество
+ * каждой строки состава. Сумма по продукту и единице делится на дни учёта:
+ * забытые в учёте дни список не занижают. Продукт «по вкусу» — строкой без
+ * числа, если того же продукта нет с количеством. Написание и отдел — самые
+ * частые среди строк состава блюд окна; отдела нет ни у одной — «Прочее».
+ * Продукты из `home` уходят из списка в `home`.
+ */
+export function shoppingList(
+  intake: readonly Intake[],
+  dishes: ReadonlyMap<string, Dish>,
+  today: DateStr,
+  home: ReadonlySet<string> = new Set(),
+): Shopping {
+  const window = shoppingWindow(today)
+  const days = new Set<DateStr>()
+  const tallies = new Map<string, Tally>()
+  const products = new Map<string, Product>()
+  const notAtHome = new Set<string>()
+  const missing = new Map<string, string>()
+  // Написание и отдел считаются по строкам состава, а не по записям: блюдо — один раз.
+  const seen = new Set<string>()
+
+  for (const record of intake) {
+    if (record.deleted || !isDateStr(record.date) || record.date < window.from || record.date > window.to) continue
+    days.add(record.date)
+    const dish = liveDish(dishes, record.dishId)
+    if (!dish) {
+      missing.set(record.dishId, record.dishId)
+      continue
+    }
+    const ingredients = dish.ingredients
+    if (ingredients === undefined) {
+      missing.set(dish.id, dish.name)
+      continue
+    }
+    if (ingredients.length === 0) {
+      notAtHome.add(dish.id)
+      continue
+    }
+    const { portions } = recordPortions(record, dish)
+    const first = !seen.has(dish.id)
+    seen.add(dish.id)
+    for (const row of ingredients) {
+      const measured = row.amount !== undefined && row.amount > 0 && row.unit !== undefined
+      const unit = measured ? row.unit : undefined
+      const name = productKey(row.product)
+      const key = lineKey(row.product, unit)
+      let tally = tallies.get(key)
+      if (!tally) {
+        tally = { name, total: 0, ...(unit ? { unit } : {}) }
+        tallies.set(key, tally)
+      }
+      if (measured) tally.total += (row.amount ?? 0) * portions
+      let product = products.get(name)
+      if (!product) {
+        product = { spellings: new Map(), aisles: new Map(), measured: false }
+        products.set(name, product)
+      }
+      if (measured) product.measured = true
+      if (first) {
+        product.spellings.set(row.product, (product.spellings.get(row.product) ?? 0) + 1)
+        if (row.aisle) product.aisles.set(row.aisle, (product.aisles.get(row.aisle) ?? 0) + 1)
+      }
+    }
+  }
+
+  const logged = days.size
+  const byAisle = (a: Aisle, b: Aisle) => AISLES.indexOf(a) - AISLES.indexOf(b)
+
+  const lines: ShoppingLine[] = []
+  for (const [key, tally] of tallies) {
+    const product = products.get(tally.name)
+    // «По вкусу» рядом с тем же продуктом с количеством ничего не добавляет.
+    if (tally.unit === undefined && product?.measured) continue
+    const line: ShoppingLine = {
+      key,
+      home: tally.name,
+      product: (product && mostFrequent(product.spellings, bySpelling)) ?? tally.name,
+      aisle: (product && mostFrequent(product.aisles, byAisle)) ?? DEFAULT_AISLE,
+    }
+    if (tally.unit !== undefined) {
+      line.unit = tally.unit
+      line.perDay = tally.total / logged
+    }
+    lines.push(line)
+  }
+  // Одно название — рядом, по порядку единиц; «по вкусу» — последним.
+  const unitOrder = (line: ShoppingLine) => (line.unit === undefined ? UNITS.length : UNITS.indexOf(line.unit))
+  lines.sort((a, b) => byName(a.product, b.product) || byName(a.home, b.home) || unitOrder(a) - unitOrder(b))
+
+  const groups: ShoppingGroup[] = AISLES.map((aisle) => ({
+    aisle,
+    lines: lines.filter((line) => line.aisle === aisle && !home.has(line.home)),
+  })).filter((group) => group.lines.length > 0)
+
+  const homeLines = new Map<string, string>()
+  for (const line of lines) if (home.has(line.home) && !homeLines.has(line.home)) homeLines.set(line.home, line.product)
+
+  return {
+    window,
+    windowDays: daysBetween(window.from, window.to) + 1,
+    logged,
+    groups,
+    home: [...homeLines].map(([key, product]) => ({ key, product })),
+    notAtHome: notAtHome.size,
+    missing: [...missing].map(([id, name]) => ({ id, name })).sort((a, b) => byName(a.name, b.name)),
+  }
+}
+
+/** Строки отдела: некупленные по алфавиту, купленные — в конце своего отдела. */
+export function arrangeLines(lines: readonly ShoppingLine[], bought: ReadonlySet<string>): ShoppingLine[] {
+  return [...lines.filter((line) => !bought.has(line.key)), ...lines.filter((line) => bought.has(line.key))]
+}
+
+// ─── Тексты ────────────────────────────────────────────────────────────────
+
+/**
+ * Количество на период, округлённое вверх: г и мл — до `ROUND_STEP`, от
+ * `BIG_FROM` — кг и л с одним знаком; шт — до целого. «600 г», «1,2 кг», «3 шт».
+ */
+export function quantityText(perDay: number, unit: Unit, days: number): string {
+  const value = perDay * days
+  if (unit === 'pcs') return `${Math.ceil(value - EPS)} ${UNIT_NAMES[unit]}`
+  const rounded = Math.ceil(value / ROUND_STEP - EPS) * ROUND_STEP
+  const big = BIG_UNIT_NAMES[unit]
+  if (big === undefined || rounded < BIG_FROM) return `${rounded} ${UNIT_NAMES[unit]}`
+  const step = BIG_FROM / 10 ** BIG_DIGITS
+  return `${formatNumber(Math.ceil(rounded / step - EPS) / 10 ** BIG_DIGITS)} ${big}`
+}
+
+/** Количество строки на период; «по вкусу» — null. */
+export function lineQuantity(line: ShoppingLine, days: number): string | null {
+  if (line.perDay === undefined || line.unit === undefined) return null
+  return quantityText(line.perDay, line.unit, days)
+}
+
+/** Чип периода: «3 дня», «Неделя», «2 недели». */
+export function periodChip(days: number): string {
+  if (days % WEEK_DAYS !== 0) return `${days} ${plural(days, ['день', 'дня', 'дней'])}`
+  const weeks = days / WEEK_DAYS
+  return weeks === 1 ? 'Неделя' : `${weeks} ${plural(weeks, ['неделя', 'недели', 'недель'])}`
+}
+
+/** «на неделю», «на 3 дня», «на 2 недели». */
+export function periodTitle(days: number): string {
+  if (days % WEEK_DAYS !== 0) return `на ${days} ${plural(days, ['день', 'дня', 'дней'])}`
+  const weeks = days / WEEK_DAYS
+  return weeks === 1 ? 'на неделю' : `на ${weeks} ${plural(weeks, ['неделю', 'недели', 'недель'])}`
+}
+
+/** «14.12» — день окна без года. */
+function dayMonth(day: DateStr): string {
+  return formatDate(day).slice(0, 5)
+}
+
+/** День после окна — понедельник текущей недели: «до 14.12». */
+function untilText(window: Period): string {
+  return `до ${dayMonth(addDays(window.to, 1))}`
+}
+
+/** «в 25 днях» */
+function loggedText(logged: number): string {
+  return `в ${logged} ${plural(logged, ['дне', 'днях', 'днях'])}`
+}
+
+/** Основание (Р-01): «по 4 неделям до 14.12 — учёт в 25 днях из 28». */
+export function basisText(shopping: Pick<Shopping, 'window' | 'windowDays' | 'logged'>): string {
+  const weeks = `${SHOPPING_WEEKS} ${plural(SHOPPING_WEEKS, ['неделе', 'неделям', 'неделям'])}`
+  return `по ${weeks} ${untilText(shopping.window)} — учёт ${loggedText(shopping.logged)} из ${shopping.windowDays}`
+}
+
+/** «За 4 недели до 14.12 записей нет — считать не из чего». */
+export function emptyText(window: Period): string {
+  const weeks = `${SHOPPING_WEEKS} ${plural(SHOPPING_WEEKS, ['неделю', 'недели', 'недель'])}`
+  return `За ${weeks} ${untilText(window)} записей нет — считать не из чего`
+}
+
+/** «мало данных: учёт в 5 днях»; хватает — null. */
+export function fewText(logged: number): string | null {
+  return logged < SHOPPING_MIN_DAYS ? `мало данных: учёт ${loggedText(logged)}` : null
+}
+
+/** «4 блюда не готовятся дома — не в списке». */
+export function notAtHomeText(count: number): string {
+  return `${count} ${plural(count, FORMS.dish)} не ${plural(count, ['готовится', 'готовятся', 'готовятся'])} дома — не в списке`
+}
+
+/** «7 блюд без состава — не в списке». */
+export function missingText(count: number): string {
+  return `${count} ${plural(count, FORMS.dish)} без состава — не в списке`
+}
+
+/**
+ * Текст «Поделиться»: «Покупки на неделю», отделы, строки «— Гречка 600 г».
+ * Без купленного; «всегда дома» в `groups` уже нет. Пустой отдел не пишется.
+ */
+export function shoppingText(groups: readonly ShoppingGroup[], days: number, bought: ReadonlySet<string>): string {
+  const parts = [`Покупки ${periodTitle(days)}`]
+  for (const group of groups) {
+    const lines = group.lines.filter((line) => !bought.has(line.key))
+    if (lines.length === 0) continue
+    const rows = lines.map((line) => {
+      const quantity = lineQuantity(line, days)
+      return quantity === null ? `— ${line.product}` : `— ${line.product} ${quantity}`
+    })
+    parts.push([AISLE_NAMES[group.aisle], ...rows].join('\n'))
+  }
+  return parts.join('\n\n')
+}
+
+/** Ключи из настройки устройства: список строк, остальное — мимо. */
+export function readKeys(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : []
+}
