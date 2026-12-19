@@ -1317,6 +1317,8 @@ async function demoScenario() {
     line(dishes, 'Каши'),
   )
 
+  await shoppingScenario()
+
   await go('/settings')
   await unfold('Демо-данные')
   const titles = (await foldTitles()) ?? []
@@ -1686,6 +1688,140 @@ function constant(file, name) {
   const found = new RegExp(`export const ${name}(?::[^=]+)? = (.+)`).exec(readFileSync(join(ROOT, file), 'utf8'))
   if (!found) throw new Error(`Константы ${name} нет в ${file}`)
   return found[1].trim()
+}
+
+/**
+ * «Покупки» (Р-67) на демо: тележка в шапке «Сегодня» — четыре значка
+ * и заголовок в одну строку на 360×640; список по составу демо-блюд
+ * с основанием, «не готовится дома» и «без состава», ссылка к блюду;
+ * галочка и «всегда дома» — в тексте «Поделиться» их нет.
+ */
+async function shoppingScenario() {
+  await go('/')
+  await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(500)
+  const head = await run(`(() => {
+    const row = document.querySelector('.screen-head__row')
+    const icons = row ? [...row.querySelectorAll('.screen-head__tools .gear')] : []
+    const items = [row?.querySelector('h1'), ...icons].filter(Boolean)
+    const box = (el) => el.getBoundingClientRect()
+    return {
+      icons: icons.length,
+      rows: new Set(items.map((el) => Math.round(box(el).top + box(el).height / 2))).size,
+      small: icons.filter((el) => box(el).height < 44 || box(el).width < 44).length,
+      out: items.filter((el) => box(el).left < 0 || box(el).right > innerWidth).length,
+      sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }
+  })()`)
+  check(
+    'на 360×640 в шапке «Сегодня» заголовок и четыре значка в одну строку, значки не меньше 44 — Р-67',
+    head?.icons === 4 && head.rows === 1 && head.small === 0 && head.out === 0 && head.sideways === 0,
+    JSON.stringify(head),
+  )
+
+  await act(`document.querySelector('.screen-head__tools a[aria-label="Покупки"]')?.click()`)
+  await waitFor(`document.querySelector('.shop-item') !== null`, 'строки списка на «Покупках»')
+  const hash = await run('location.hash')
+  const shop = await screen()
+  const chips = await run(`[...document.querySelectorAll('.screen-head .chip')].map((el) => [el.textContent.trim(), el.getAttribute('aria-pressed')])`)
+  const layout = await run(`(() => {
+    const box = (el) => el.getBoundingClientRect()
+    const buttons = [...document.querySelectorAll('.shop-item button, .screen-head .chip')].filter((el) => el.offsetParent !== null)
+    return {
+      rows: document.querySelectorAll('.shop-item').length,
+      small: buttons.filter((el) => box(el).height < 44 && !el.classList.contains('chip')).map((el) => el.textContent.trim()),
+      cut: buttons.filter((el) => el.scrollWidth > el.clientWidth || box(el).right > innerWidth).map((el) => el.textContent.trim()),
+      sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }
+  })()`)
+  check(
+    'демо: «Покупки» — тележка ведёт на #/shopping, чипы периода, основание, строки, «не готовится дома» и «без состава» — Р-67',
+    hash === '#/shopping' &&
+      JSON.stringify(chips) === JSON.stringify([['3 дня', 'false'], ['Неделя', 'true'], ['2 недели', 'false']]) &&
+      /по \d+ неделям до \d\d\.\d\d — учёт в \d+ дн\S* из \d+/.test(shop.replace(/ /g, ' ')) &&
+      layout?.rows > 0 &&
+      has(shop, '1 блюдо не готовится дома — не в списке') &&
+      /\d+ блюд\S* без состава — не в списке/.test(shop.replace(/ /g, ' ')),
+    `${hash}; ${JSON.stringify(chips)}; ${line(shop, 'учёт')}; строк ${layout?.rows}`,
+  )
+  check(
+    'на 360×640 «Покупки» вбок не листаются, кнопки строк не меньше 44, надписи целиком',
+    layout?.sideways === 0 && layout.small.length === 0 && layout.cut.length === 0,
+    JSON.stringify(layout),
+  )
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+
+  // Период пропорционален: «2 недели» — вдвое больше «Недели» у той же строки.
+  const amountOf = `document.querySelector('.shop-item:not(.shop-item--done) .shop-item__qty')?.textContent.trim() ?? ''`
+  const first = await run(`document.querySelector('.shop-item .shop-item__text')?.firstChild?.textContent ?? ''`)
+  const weekAmount = await run(amountOf)
+  await act(`byText('button', '2 недели')?.click()`)
+  await sleep(400)
+  const twoWeeks = await run(amountOf)
+  await act(`byText('button', 'Неделя')?.click()`)
+  await sleep(400)
+  check('«2 недели» меняет количество в строке', weekAmount !== '' && twoWeeks !== '' && weekAmount !== twoWeeks, `${first}: ${weekAmount} → ${twoWeeks}`)
+
+  // Галочка и «всегда дома»: в тексте «Поделиться» их нет. Где поделиться нельзя — копия в буфер.
+  await act(`
+    Object.defineProperty(navigator, 'share', { value: undefined, configurable: true })
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.smokeShared = text } }, configurable: true })
+  `)
+  const names = await run(`[...document.querySelectorAll('.shop-item .shop-item__text')].map((el) => el.firstChild?.textContent ?? '')`)
+  const boughtName = names?.[0] ?? ''
+  const homeName = names?.[1] ?? ''
+  await act(`document.querySelector('.shop-item .check-btn')?.click()`)
+  await sleep(400)
+  // Купленное ушло в конец отдела — строка «всегда дома» ищется по названию, а не по месту.
+  await act(`[...document.querySelectorAll('.shop-item')]
+    .find((el) => el.querySelector('.shop-item__text')?.firstChild?.textContent === ${JSON.stringify(homeName)})
+    ?.querySelector('.shop-item__home')?.click()`)
+  await sleep(400)
+  await act(`byText('button', 'Поделиться')?.click()`)
+  await sleep(400)
+  const shared = String(await run('window.smokeShared ?? ""'))
+  const marked = await screen()
+  const sharedRows = shared.split('\n')
+  check(
+    '«Поделиться» — «Покупки на неделю» без купленного и без «всегда дома»; «Скопировано»; блок «Всегда дома» — Р-67',
+    sharedRows[0] === 'Покупки на неделю' &&
+      sharedRows.some((row) => row.startsWith('— ')) &&
+      !sharedRows.some((row) => row.startsWith(`— ${boughtName} `) || row === `— ${boughtName}`) &&
+      !sharedRows.some((row) => row.startsWith(`— ${homeName} `) || row === `— ${homeName}`) &&
+      has(marked, 'Скопировано') &&
+      has(marked, 'Всегда дома'),
+    `куплено ${boughtName}, дома ${homeName}; ${JSON.stringify(sharedRows.slice(0, 4))}`,
+  )
+
+  // Отметки — на устройстве: переживают перезагрузку; «Новый список» снимает галочки, тап в блоке возвращает.
+  await reload(`document.querySelector('.shop-item') !== null`, 'строки списка после перезагрузки')
+  const kept = await run(`document.querySelectorAll('.shop-item--done').length`)
+  await act(`byText('button', 'Новый список')?.click()`)
+  await sleep(400)
+  await unfold('Всегда дома')
+  await act(`document.querySelector('.shop__back')?.click()`)
+  await sleep(400)
+  const cleared = await run(`({ done: document.querySelectorAll('.shop-item--done').length, home: document.querySelector('.shop__back') !== null })`)
+  check(
+    'галочка и «всегда дома» переживают перезагрузку; «Новый список» и тап в «Всегда дома» возвращают как было',
+    kept === 1 && cleared?.done === 0 && cleared.home === false,
+    `после перезагрузки куплено ${kept}; ${JSON.stringify(cleared)}`,
+  )
+
+  // Блюдо без состава — одним тапом на «Блюда» с поиском.
+  const missingTitle = await run(`[...document.querySelectorAll('.fold__btn')].map((el) => el.textContent.trim()).find((text) => text.includes('без состава')) ?? ''`)
+  await unfold(missingTitle)
+  const dishName = await run(`document.querySelector('.shop__dish')?.textContent.trim() ?? ''`)
+  await act(`document.querySelector('.shop__dish')?.click()`)
+  await sleep(900)
+  const dishHash = await run('location.hash')
+  const found = await screen()
+  check(
+    'блюдо без состава — тап ведёт на «Блюда» с поиском, блюдо найдено',
+    dishName !== '' && String(dishHash).startsWith('#/dishes?q=') && has(found, 'Найдено') && has(found, dishName),
+    `${dishName}; ${dishHash}; ${line(found, 'Найдено')}`,
+  )
 }
 
 /**
@@ -2645,7 +2781,7 @@ async function dataScenario(file) {
   check('копия загрузилась через «Восстановить из копии»', loaded !== null, loaded?.[0] ?? restored.slice(0, 160))
 
   // Маршруты прибавляются вместе с экранами, по этапам.
-  const routes = ['/', '/dishes', '/dishes?v=templates', '/dishes?v=categories', '/settings', '/week', '/week?w=2026-03-09', '/?day=2026-03-10', '/feed', '/help']
+  const routes = ['/', '/dishes', '/dishes?v=templates', '/dishes?v=categories', '/settings', '/week', '/week?w=2026-03-09', '/?day=2026-03-10', '/feed', '/help', '/shopping']
 
   for (const route of routes) {
     await go(route)

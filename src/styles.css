@@ -957,3 +957,64 @@ span.plan-item__text {
   white-space: normal;
   padding-left: 12px;
 }
+
+/* ─── Покупки (Р-67) ─────────────────────────────────────────────────────── */
+
+/* Значок «Покупки» в шапке «Сегодня» — рисунок в цвет соседних глифов,
+   размером с букву: тянется за размером шрифта `.gear`. */
+.gear__icon {
+  width: 1em;
+  height: 1em;
+}
+
+.shop__few {
+  font-weight: 600;
+}
+
+/* Строка списка: галочка, продукт с количеством, «всегда дома» справа.
+   Название длинное — переносится по словам, а не распирает строку. */
+.shop-item {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+}
+
+.shop-item__text {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+}
+
+.shop-item__qty {
+  font-weight: 600;
+}
+
+/* Купленное — серым, в конце своего отдела. */
+.shop-item--done .shop-item__text {
+  color: var(--muted);
+}
+
+.shop-item--done .shop-item__qty {
+  font-weight: 400;
+}
+
+.shop-item__home,
+.shop__back {
+  min-height: 44px;
+  text-align: left;
+}
+
+.shop-item__home {
+  flex: none;
+  font-size: 13px;
+}
+
+/* Блюдо без состава — ссылка на «Блюда» с поиском: под палец. */
+.shop__dish {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+}

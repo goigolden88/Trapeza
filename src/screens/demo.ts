@@ -62,11 +62,57 @@ const CATEGORIES: readonly [name: string, group?: string][] = [
   ['Сладкие напитки', 'Напитки'],
 ]
 
-/** Блюда: категория и что известно о порции. «Кефир» — без категории (Р-02), у «Чая» калорий нет. */
-const DISHES: readonly [name: string, category: string | null, fields: Pick<Dish, 'portionGrams' | 'kcal100' | 'kcalPortion' | 'recipe'>][] = [
-  ['Овсянка', 'Каши', { portionGrams: 250, kcal100: 90 }],
-  ['Гречка', 'Каши', { portionGrams: 200, kcal100: 110 }],
-  ['Сырники', 'Выпечка', { portionGrams: 150, kcal100: 220 }],
+/**
+ * Блюда: категория и что известно о порции. «Кефир» — без категории (Р-02), у «Чая» калорий нет.
+ * Состав (Р-66) — у домашних блюд; «Пирожок с капустой» — из пекарни: `[]`, не готовится дома;
+ * у мясного, сладостей и напитков состава нет — «Покупки» называют их «без состава» (Р-67).
+ */
+const DISHES: readonly [
+  name: string,
+  category: string | null,
+  fields: Pick<Dish, 'portionGrams' | 'kcal100' | 'kcalPortion' | 'recipe' | 'ingredients'>,
+][] = [
+  [
+    'Овсянка',
+    'Каши',
+    {
+      portionGrams: 250,
+      kcal100: 90,
+      ingredients: [
+        { product: 'Овсяные хлопья', amount: 50, unit: 'g', aisle: 'grocery' },
+        { product: 'Молоко', amount: 150, unit: 'ml', aisle: 'dairy' },
+        { product: 'Сахар', amount: 5, unit: 'g', aisle: 'grocery' },
+        { product: 'Соль', aisle: 'grocery' },
+      ],
+    },
+  ],
+  [
+    'Гречка',
+    'Каши',
+    {
+      portionGrams: 200,
+      kcal100: 110,
+      ingredients: [
+        { product: 'Гречка', amount: 80, unit: 'g', aisle: 'grocery' },
+        { product: 'Сливочное масло', amount: 10, unit: 'g', aisle: 'dairy' },
+        { product: 'Соль', aisle: 'grocery' },
+      ],
+    },
+  ],
+  [
+    'Сырники',
+    'Выпечка',
+    {
+      portionGrams: 150,
+      kcal100: 220,
+      ingredients: [
+        { product: 'Творог', amount: 180, unit: 'g', aisle: 'dairy' },
+        { product: 'Яйца', amount: 1, unit: 'pcs', aisle: 'dairy' },
+        { product: 'Мука', amount: 30, unit: 'g', aisle: 'grocery' },
+        { product: 'Сметана', amount: 30, unit: 'g', aisle: 'dairy' },
+      ],
+    },
+  ],
   [
     'Борщ',
     'Супы',
@@ -74,17 +120,82 @@ const DISHES: readonly [name: string, category: string | null, fields: Pick<Dish
       portionGrams: 300,
       kcal100: 55,
       recipe: 'Свёкла, капуста, картофель, морковь, лук. Бульон — час, овощи — ещё двадцать минут.',
+      ingredients: [
+        { product: 'Говядина', amount: 60, unit: 'g', aisle: 'meat' },
+        { product: 'Свёкла', amount: 60, unit: 'g', aisle: 'produce' },
+        { product: 'Капуста', amount: 60, unit: 'g', aisle: 'produce' },
+        { product: 'Картофель', amount: 60, unit: 'g', aisle: 'produce' },
+        { product: 'Морковь', amount: 20, unit: 'g', aisle: 'produce' },
+        { product: 'Лук', amount: 20, unit: 'g', aisle: 'produce' },
+        { product: 'Сметана', amount: 20, unit: 'g', aisle: 'dairy' },
+      ],
     },
   ],
-  ['Куриный суп', 'Супы', { portionGrams: 300, kcal100: 40 }],
+  [
+    'Куриный суп',
+    'Супы',
+    {
+      portionGrams: 300,
+      kcal100: 40,
+      ingredients: [
+        { product: 'Курица', amount: 80, unit: 'g', aisle: 'meat' },
+        { product: 'Картофель', amount: 80, unit: 'g', aisle: 'produce' },
+        { product: 'Морковь', amount: 20, unit: 'g', aisle: 'produce' },
+        { product: 'Вермишель', amount: 20, unit: 'g', aisle: 'grocery' },
+      ],
+    },
+  ],
   ['Котлета', 'Мясное', { portionGrams: 100, kcal100: 220 }],
   ['Курица запечённая', 'Мясное', { portionGrams: 150, kcal100: 190 }],
-  ['Треска', 'Рыба', { portionGrams: 150, kcal100: 100 }],
-  ['Картофельное пюре', 'Гарниры', { portionGrams: 200, kcal100: 95 }],
-  ['Макароны', 'Гарниры', { portionGrams: 200, kcal100: 150 }],
-  ['Салат овощной', 'Овощи и фрукты', { portionGrams: 150, kcal100: 40 }],
-  ['Яблоко', 'Овощи и фрукты', { portionGrams: 150, kcal100: 50 }],
-  ['Пирожок с капустой', 'Выпечка', { portionGrams: 80, kcal100: 250 }],
+  [
+    'Треска',
+    'Рыба',
+    {
+      portionGrams: 150,
+      kcal100: 100,
+      ingredients: [
+        { product: 'Треска', amount: 170, unit: 'g', aisle: 'frozen' },
+        { product: 'Лимон', amount: 0.25, unit: 'pcs', aisle: 'produce' },
+      ],
+    },
+  ],
+  [
+    'Картофельное пюре',
+    'Гарниры',
+    {
+      portionGrams: 200,
+      kcal100: 95,
+      ingredients: [
+        { product: 'Картофель', amount: 220, unit: 'g', aisle: 'produce' },
+        { product: 'Молоко', amount: 40, unit: 'ml', aisle: 'dairy' },
+        { product: 'Сливочное масло', amount: 10, unit: 'g', aisle: 'dairy' },
+      ],
+    },
+  ],
+  [
+    'Макароны',
+    'Гарниры',
+    { portionGrams: 200, kcal100: 150, ingredients: [{ product: 'Макароны', amount: 80, unit: 'g', aisle: 'grocery' }] },
+  ],
+  [
+    'Салат овощной',
+    'Овощи и фрукты',
+    {
+      portionGrams: 150,
+      kcal100: 40,
+      ingredients: [
+        { product: 'Огурцы', amount: 70, unit: 'g', aisle: 'produce' },
+        { product: 'Помидоры', amount: 70, unit: 'g', aisle: 'produce' },
+        { product: 'Подсолнечное масло', amount: 10, unit: 'ml', aisle: 'grocery' },
+      ],
+    },
+  ],
+  [
+    'Яблоко',
+    'Овощи и фрукты',
+    { portionGrams: 150, kcal100: 50, ingredients: [{ product: 'Яблоки', amount: 1, unit: 'pcs', aisle: 'produce' }] },
+  ],
+  ['Пирожок с капустой', 'Выпечка', { portionGrams: 80, kcal100: 250, ingredients: [] }],
   ['Шоколад', 'Сладости', { portionGrams: 25, kcal100: 540 }],
   ['Печенье', 'Сладости', { kcalPortion: 120 }],
   ['Кофе с молоком', 'Напитки', { kcalPortion: 60 }],

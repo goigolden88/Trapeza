@@ -1,0 +1,269 @@
+import { describe, expect, it } from 'vitest'
+import type { Dish, Ingredient, Intake } from '../../app/model.ts'
+import {
+  arrangeLines,
+  basisText,
+  BIG_FROM,
+  emptyText,
+  fewText,
+  lineKey,
+  missingText,
+  notAtHomeText,
+  periodChip,
+  periodTitle,
+  productKey,
+  quantityText,
+  readKeys,
+  SHOPPING_MIN_DAYS,
+  SHOPPING_PERIODS,
+  shoppingList,
+  shoppingText,
+  shoppingWindow,
+  type Shopping,
+} from './shopping.ts'
+
+/** Пятница 18.12.2026: неделя с 14.12, окно — 16.11…13.12. */
+const TODAY = '2026-12-18'
+
+const AT = '2026-11-01T10:00:00.000Z'
+
+function dish(name: string, ingredients?: Ingredient[], extra: Partial<Dish> = {}): Dish {
+  return { id: `dish:${name.toLowerCase()}`, updatedAt: AT, name, ...(ingredients ? { ingredients } : {}), ...extra }
+}
+
+let seq = 0
+function eat(date: string, dishId: string, extra: Partial<Intake> = {}): Intake {
+  seq += 1
+  return { id: `r${seq}`, updatedAt: AT, date, meal: 'lunch', dishId, ...extra }
+}
+
+const mapOf = (list: Dish[]) => new Map(list.map((each) => [each.id, each]))
+
+/** Строки списка «продукт количество» на период — плоско, по порядку отделов. */
+function flat(shopping: Shopping, days: number): string[] {
+  return shoppingText(shopping.groups, days, new Set()).split('\n').filter((row) => row.startsWith('— '))
+}
+
+/** Дни подряд с `from`. */
+function daysFrom(from: string, count: number): string[] {
+  const list: string[] = []
+  const date = new Date(`${from}T12:00:00`)
+  for (let i = 0; i < count; i++) {
+    list.push(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`)
+    date.setDate(date.getDate() + 1)
+  }
+  return list
+}
+
+const BUCKWHEAT = dish('Гречка', [{ product: 'Гречка', amount: 80, unit: 'g', aisle: 'grocery' }])
+
+describe('окно — полные недели до текущей', () => {
+  it('четыре недели пн–вс, кончая воскресеньем перед текущей', () => {
+    expect(shoppingWindow(TODAY)).toEqual({ from: '2026-11-16', to: '2026-12-13' })
+    // Понедельник — уже текущая неделя: она не в счёт.
+    expect(shoppingWindow('2026-12-14')).toEqual({ from: '2026-11-16', to: '2026-12-13' })
+    expect(shoppingWindow('2026-12-13')).toEqual({ from: '2026-11-09', to: '2026-12-06' })
+  })
+
+  it('стык месяцев и года', () => {
+    expect(shoppingWindow('2026-12-09')).toEqual({ from: '2026-11-09', to: '2026-12-06' })
+    expect(shoppingWindow('2027-01-06')).toEqual({ from: '2026-12-07', to: '2027-01-03' })
+    const intake = [eat('2026-12-07', BUCKWHEAT.id), eat('2027-01-03', BUCKWHEAT.id), eat('2027-01-04', BUCKWHEAT.id)]
+    const list = shoppingList(intake, mapOf([BUCKWHEAT]), '2027-01-06')
+    expect(list.logged).toBe(2)
+    expect(list.windowDays).toBe(28)
+  })
+
+  it('текущая неделя и записи раньше окна не в счёт', () => {
+    const intake = [eat('2026-12-14', BUCKWHEAT.id), eat('2026-12-18', BUCKWHEAT.id), eat('2026-11-15', BUCKWHEAT.id)]
+    const list = shoppingList(intake, mapOf([BUCKWHEAT]), TODAY)
+    expect(list.logged).toBe(0)
+    expect(list.groups).toEqual([])
+  })
+})
+
+describe('расчёт', () => {
+  it('сумма делится на дни учёта и умножается на дни периода', () => {
+    // 14 дней учёта, гречка в 7 из них: 7 × 80 / 14 = 40 г в день.
+    const days = daysFrom('2026-11-16', 14)
+    const intake = days.map((date, at) => eat(date, at % 2 === 0 ? BUCKWHEAT.id : 'dish:чай'))
+    const list = shoppingList(intake, mapOf([BUCKWHEAT, dish('Чай', [])]), TODAY)
+    expect(list.logged).toBe(14)
+    expect(flat(list, 7)).toEqual(['— Гречка 280 г'])
+    expect(flat(list, 3)).toEqual(['— Гречка 120 г'])
+    expect(flat(list, 14)).toEqual(['— Гречка 560 г'])
+  })
+
+  it('пропущенные в учёте дни не занижают список', () => {
+    // Учёт только в 7 днях из 28, гречка каждый из них — 80 г в день.
+    const intake = daysFrom('2026-11-16', 7).map((date) => eat(date, BUCKWHEAT.id))
+    const list = shoppingList(intake, mapOf([BUCKWHEAT]), TODAY)
+    expect(flat(list, 7)).toEqual(['— Гречка 560 г'])
+  })
+
+  it('порции и граммы записи; граммы без веса порции — одна порция', () => {
+    const porridge = dish('Овсянка', [{ product: 'Овсяные хлопья', amount: 50, unit: 'g' }], { portionGrams: 250 })
+    const soup = dish('Суп', [{ product: 'Картофель', amount: 100, unit: 'g' }])
+    const intake = [
+      eat('2026-11-16', porridge.id, { portions: 2 }), // 100
+      eat('2026-11-17', porridge.id, { grams: 500 }), // 2 порции — 100
+      eat('2026-11-18', porridge.id, { portions: 0.5 }), // 25
+      eat('2026-11-19', soup.id, { grams: 999 }), // веса порции нет — одна: 100
+    ]
+    const list = shoppingList(intake, mapOf([porridge, soup]), TODAY)
+    // Хлопья: 225 / 4 дня × 4 = 225 → 230; картофель: 100 / 4 × 4 = 100.
+    expect(flat(list, 4)).toEqual(['— Картофель 100 г', '— Овсяные хлопья 230 г'])
+  })
+
+  it('слитое блюдо — под живым, его составом', () => {
+    const live = dish('Борщ', [{ product: 'Свёкла', amount: 100, unit: 'g', aisle: 'produce' }])
+    const merged = dish('борщ ', [{ product: 'Капуста', amount: 1, unit: 'pcs' }], { id: 'dish:борщ-2', deleted: true, movedTo: live.id })
+    const intake = [eat('2026-11-16', merged.id), eat('2026-11-16', live.id)]
+    const list = shoppingList(intake, mapOf([live, merged]), TODAY)
+    expect(flat(list, 1)).toEqual(['— Свёкла 200 г'])
+  })
+
+  it('удалённая запись не в счёт и дня учёта не даёт', () => {
+    const intake = [eat('2026-11-16', BUCKWHEAT.id), eat('2026-11-17', BUCKWHEAT.id, { deleted: true })]
+    const list = shoppingList(intake, mapOf([BUCKWHEAT]), TODAY)
+    expect(list.logged).toBe(1)
+    expect(flat(list, 1)).toEqual(['— Гречка 80 г'])
+  })
+
+  it('«[]» и без состава — в счётчиках, не в списке; день учёта дают', () => {
+    const cafe = dish('Пицца', [])
+    const burger = dish('Бургер', [])
+    const tea = dish('Чай')
+    const cake = dish('Торт')
+    const intake = [
+      eat('2026-11-16', cafe.id),
+      eat('2026-11-17', cafe.id),
+      eat('2026-11-18', burger.id),
+      eat('2026-11-19', tea.id),
+      eat('2026-11-20', cake.id),
+      eat('2026-11-20', tea.id),
+    ]
+    const list = shoppingList(intake, mapOf([cafe, burger, tea, cake]), TODAY)
+    expect(list.logged).toBe(5)
+    expect(list.groups).toEqual([])
+    expect(list.notAtHome).toBe(2)
+    expect(list.missing).toEqual([
+      { id: cake.id, name: 'Торт' },
+      { id: tea.id, name: 'Чай' },
+    ])
+    expect(notAtHomeText(1)).toBe('1 блюдо не готовится дома — не в списке')
+    expect(notAtHomeText(4)).toBe('4 блюда не готовятся дома — не в списке')
+    expect(missingText(7)).toBe('7 блюд без состава — не в списке')
+  })
+
+  it('одинаковый продукт разным написанием — одна строка, написание самое частое', () => {
+    const a = dish('Сырники', [{ product: 'Творог', amount: 100, unit: 'g', aisle: 'dairy' }])
+    const b = dish('Запеканка', [{ product: 'творог', amount: 100, unit: 'g', aisle: 'dairy' }])
+    const c = dish('Блины', [{ product: 'Творог', amount: 50, unit: 'g' }, { product: 'Мёд', amount: 10, unit: 'g' }])
+    const d = dish('Каша', [{ product: 'Пшено', amount: 60, unit: 'g' }, { product: 'Мёд', amount: 10, unit: 'g' }])
+    const e = dish('Чай с мёдом', [{ product: 'мед', amount: 10, unit: 'g' }])
+    const intake = [a, b, c, d, e].map((each) => eat('2026-11-16', each.id))
+    const list = shoppingList(intake, mapOf([a, b, c, d, e]), TODAY)
+    expect(flat(list, 1)).toEqual(['— Творог 250 г', '— Мёд 30 г', '— Пшено 60 г'])
+    expect(productKey('  Мёд ')).toBe(productKey('мед'))
+  })
+
+  it('разные единицы — разные строки', () => {
+    const latte = dish('Латте', [{ product: 'Молоко', amount: 200, unit: 'ml', aisle: 'dairy' }])
+    const pudding = dish('Пудинг', [{ product: 'Молоко', amount: 30, unit: 'g' }])
+    const list = shoppingList([eat('2026-11-16', latte.id), eat('2026-11-16', pudding.id)], mapOf([latte, pudding]), TODAY)
+    expect(flat(list, 1)).toEqual(['— Молоко 30 г', '— Молоко 200 мл'])
+    expect(new Set(list.groups[0]?.lines.map((line) => line.key))).toEqual(new Set([lineKey('Молоко', 'g'), lineKey('Молоко', 'ml')]))
+  })
+
+  it('«по вкусу» — строкой без числа; рядом с тем же продуктом с количеством не пишется', () => {
+    const soup = dish('Суп', [
+      { product: 'Соль', aisle: 'grocery' },
+      { product: 'Перец' },
+      { product: 'Укроп', amount: 5, unit: 'g', aisle: 'produce' },
+    ])
+    const salad = dish('Салат', [{ product: 'укроп', aisle: 'produce' }])
+    const list = shoppingList([eat('2026-11-16', soup.id), eat('2026-11-16', salad.id)], mapOf([soup, salad]), TODAY)
+    expect(flat(list, 1)).toEqual(['— Укроп 10 г', '— Соль', '— Перец'])
+    const pepper = list.groups.find((group) => group.aisle === 'other')?.lines[0]
+    expect(pepper?.perDay).toBeUndefined()
+  })
+
+  it('отдел — самый частый среди строк состава, нет — «Прочее»; группы по порядку отделов', () => {
+    const a = dish('А', [{ product: 'Яйца', amount: 1, unit: 'pcs', aisle: 'dairy' }])
+    const b = dish('Б', [{ product: 'яйца', amount: 1, unit: 'pcs', aisle: 'dairy' }])
+    const c = dish('В', [{ product: 'Яйца', amount: 1, unit: 'pcs', aisle: 'grocery' }, { product: 'Хлеб', amount: 50, unit: 'g' }])
+    const d = dish('Г', [{ product: 'Яблоко', amount: 1, unit: 'pcs', aisle: 'produce' }])
+    const list = shoppingList([a, b, c, d].map((each) => eat('2026-11-16', each.id)), mapOf([a, b, c, d]), TODAY)
+    expect(list.groups.map((group) => group.aisle)).toEqual(['produce', 'dairy', 'other'])
+    expect(shoppingText(list.groups, 1, new Set())).toBe(
+      ['Покупки на 1 день', '', 'Овощи и фрукты', '— Яблоко 1 шт', '', 'Молочное и яйца', '— Яйца 3 шт', '', 'Прочее', '— Хлеб 50 г'].join('\n'),
+    )
+  })
+
+  it('«всегда дома» — из списка в свой блок, по одному на название', () => {
+    const a = dish('Каша', [
+      { product: 'Соль' },
+      { product: 'Масло', amount: 10, unit: 'g' },
+      { product: 'Масло', amount: 5, unit: 'ml' },
+      { product: 'Пшено', amount: 60, unit: 'g' },
+    ])
+    const list = shoppingList([eat('2026-11-16', a.id)], mapOf([a]), TODAY, new Set([productKey('соль'), productKey('Масло')]))
+    expect(flat(list, 1)).toEqual(['— Пшено 60 г'])
+    expect(list.home).toEqual([
+      { key: 'масло', product: 'Масло' },
+      { key: 'соль', product: 'Соль' },
+    ])
+  })
+
+  it('пустое окно', () => {
+    const list = shoppingList([], new Map(), TODAY)
+    expect(list).toMatchObject({ logged: 0, groups: [], home: [], notAtHome: 0, missing: [], windowDays: 28 })
+    expect(emptyText(list.window)).toBe('За 4 недели до 14.12 записей нет — считать не из чего')
+  })
+})
+
+describe('округление вверх', () => {
+  it('г и мл — до десяти, от тысячи — кг и л с одним знаком; шт — до целого', () => {
+    expect(quantityText(600 / 7, 'g', 7)).toBe('600 г')
+    expect(quantityText(601, 'g', 1)).toBe('610 г')
+    expect(quantityText(3, 'g', 1)).toBe('10 г')
+    expect(quantityText(995, 'ml', 1)).toBe('1 л')
+    expect(quantityText(BIG_FROM, 'g', 1)).toBe('1 кг')
+    expect(quantityText(1200, 'g', 1)).toBe('1,2 кг')
+    expect(quantityText(1201, 'g', 1)).toBe('1,3 кг')
+    expect(quantityText(1500, 'ml', 1)).toBe('1,5 л')
+    expect(quantityText(2.1, 'pcs', 1)).toBe('3 шт')
+    expect(quantityText(2 / 3, 'pcs', 3)).toBe('2 шт')
+  })
+})
+
+describe('тексты', () => {
+  it('основание, мало данных, периоды', () => {
+    expect(basisText({ window: shoppingWindow(TODAY), windowDays: 28, logged: 25 })).toBe('по 4 неделям до 14.12 — учёт в 25 днях из 28')
+    expect(basisText({ window: shoppingWindow(TODAY), windowDays: 28, logged: 1 })).toBe('по 4 неделям до 14.12 — учёт в 1 дне из 28')
+    expect(fewText(SHOPPING_MIN_DAYS - 1)).toBe('мало данных: учёт в 6 днях')
+    expect(fewText(SHOPPING_MIN_DAYS)).toBeNull()
+    expect(SHOPPING_PERIODS.map(periodChip)).toEqual(['3 дня', 'Неделя', '2 недели'])
+    expect(SHOPPING_PERIODS.map(periodTitle)).toEqual(['на 3 дня', 'на неделю', 'на 2 недели'])
+  })
+
+  it('«Поделиться» — без купленного; купленное в конце отдела', () => {
+    const a = dish('Каша', [
+      { product: 'Пшено', amount: 60, unit: 'g', aisle: 'grocery' },
+      { product: 'Гречка', amount: 80, unit: 'g', aisle: 'grocery' },
+      { product: 'Молоко', amount: 100, unit: 'ml', aisle: 'dairy' },
+    ])
+    const list = shoppingList([eat('2026-11-16', a.id)], mapOf([a]), TODAY)
+    const bought = new Set([lineKey('Гречка', 'g'), lineKey('молоко', 'ml')])
+    expect(shoppingText(list.groups, 7, bought)).toBe(['Покупки на неделю', '', 'Бакалея', '— Пшено 420 г'].join('\n'))
+    const grocery = list.groups.find((group) => group.aisle === 'grocery')?.lines ?? []
+    expect(arrangeLines(grocery, bought).map((line) => line.product)).toEqual(['Пшено', 'Гречка'])
+  })
+
+  it('ключи настройки — только строки', () => {
+    expect(readKeys(['соль', 1, null, 'масло'])).toEqual(['соль', 'масло'])
+    expect(readKeys(undefined)).toEqual([])
+    expect(readKeys('соль')).toEqual([])
+  })
+})

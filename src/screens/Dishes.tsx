@@ -100,7 +100,8 @@ export function Dishes() {
   const [params, setParams] = useSearchParams()
   const view = viewOf(params.get('v'))
   const [error, setError] = useState('')
-  const [query, setQuery] = useState('')
+  // `?q=` — поиск с порога: «Покупки» ведут к блюду без состава одним тапом (Р-67).
+  const [query, setQuery] = useState(() => params.get('q') ?? '')
   const { data } = food
 
   const save: Save = async (action) => {
@@ -203,7 +204,8 @@ export function Dishes() {
             </>
           )}
 
-          <ArchivedDishes data={data} save={save} />
+          {/* Архив раскрывается только по запросу из адреса, а не на каждую букву поиска. */}
+          <ArchivedDishes data={data} save={save} query={params.get('q') ?? ''} />
         </>
       )}
     </>
@@ -937,12 +939,16 @@ function RemoveCategory({ category, data, save }: { category: Category; data: Da
 const ARCHIVE_NOTE = 'Архивное не предлагается при записи, но остаётся в истории и итогах.'
 
 /** Архивные блюда — внизу вкладки «Блюда» (Р-64). */
-function ArchivedDishes({ data, save }: { data: Data; save: Save }) {
+function ArchivedDishes({ data, save, query }: { data: Data; save: Save; query: string }) {
   const dishes = archivedDishes(data.dishes)
   if (dishes.length === 0) return null
+  // Поиск нашёл блюдо в архиве — архив раскрывается: блюдо без состава из
+  // «Покупок» может быть и там (Р-67).
+  const key = normName(query)
+  const found = key !== '' && dishes.some((dish) => normName(dish.name).includes(key))
 
   return (
-    <Fold id="dishes:archive" title="Архив" summary={dishes.length} folded>
+    <Fold id="dishes:archive" title="Архив" summary={dishes.length} folded reveal={found}>
       <p className="muted">{ARCHIVE_NOTE}</p>
       <ul className="plain">
         {dishes.map((dish) => (

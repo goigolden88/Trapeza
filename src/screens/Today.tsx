@@ -107,6 +107,15 @@ export function Today() {
             <Link className="gear" to="/feed" aria-label="Лента и поиск">
               <span aria-hidden="true">⌕</span>
             </Link>
+            {/* Покупки — не вкладка: список нужен раз в неделю, перед магазином (Р-40, Р-67).
+                Тележка — рисунок в цвет соседних глифов: значок-эмодзи был бы цветным. */}
+            <Link className="gear" to="/shopping" aria-label="Покупки">
+              <svg className="gear__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M2 3h3l2.4 11.2a1.5 1.5 0 0 0 1.5 1.2h9.2a1.5 1.5 0 0 0 1.5-1.2L21 7H6" />
+                <circle cx="9.5" cy="20" r="1.4" />
+                <circle cx="17.5" cy="20" r="1.4" />
+              </svg>
+            </Link>
             {/* Справка нужна, когда что-то непонятно, — а это случается здесь. */}
             <Link className="gear" to="/help" aria-label="Справка">
               <span aria-hidden="true">?</span>
