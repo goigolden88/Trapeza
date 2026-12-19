@@ -13,6 +13,7 @@ import { currentMeal, DEFAULT_MEAL_HOURS, MEAL_HOURS_KEY, readMealHours, started
 import { normName } from '../modules/food/names.ts'
 import { activeNorms, checkWeek, indexDays, touchedNorms } from '../modules/food/norms.ts'
 import { frequentDishes, newDishOffer, pickSections, searchSections, sectionsSize } from '../modules/food/picker.ts'
+import { RATING_STARS, ratingText, STAR_OFF, STAR_ON, tapStar } from '../modules/food/rating.ts'
 import { previousMeal, repeatItems } from '../modules/food/repeat.ts'
 import { summarize, type CategoryLine } from '../modules/food/summary.ts'
 import {
@@ -400,19 +401,21 @@ function MealBlock({
 
 function RecordRow({ record, dish, onEdit }: { record: Intake; dish: Dish | undefined; onEdit: () => void }) {
   const amount = amountText(record)
+  const rating = ratingText(record)
   return (
     <li className="tblock">
       <button type="button" className="plain-btn tblock__main" aria-label={`Поправить: ${dish?.name ?? 'блюдо'}`} onClick={onEdit}>
         {dish?.name ?? 'Блюдо удалено'}
         {amount && <span className="muted"> · {amount}</span>}
         {record.at && <span className="muted"> · {record.at}</span>}
+        {rating && <span className="muted"> · {rating}</span>}
         {record.note && <span className="tblock__note muted"> {record.note}</span>}
       </button>
     </li>
   )
 }
 
-/** Правка записи: приём, порции шагом ½ или граммы, время и заметка — всё по желанию (Р-14, Р-18). */
+/** Правка записи: приём, порции шагом ½ или граммы, время, оценка и заметка — всё по желанию (Р-14, Р-18, Р-65). */
 function RecordEditor({
   record,
   dish,
@@ -509,6 +512,24 @@ function RecordEditor({
             onChange={(event) => setInput({ ...input, at: event.target.value })}
           />
         </label>
+        {/* Оценка этого раза (Р-65): тап по звезде ставит, по выбранной — снимает. */}
+        <div className="field">
+          <span>Оценка — по желанию</span>
+          <div className="stars" role="group" aria-label="Оценка">
+            {RATING_STARS.map((star) => (
+              <button
+                key={star}
+                type="button"
+                className="star-btn"
+                aria-label={`${star} из ${RATING_STARS.length}`}
+                aria-pressed={input.rating === star}
+                onClick={() => setInput({ ...input, rating: tapStar(input.rating, star) })}
+              >
+                {input.rating !== undefined && star <= input.rating ? STAR_ON : STAR_OFF}
+              </button>
+            ))}
+          </div>
+        </div>
         <label className="field">
           <span>Заметка</span>
           <input

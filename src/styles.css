@@ -299,6 +299,28 @@
   cursor: default;
 }
 
+/* Оценка записи (Р-65): пять звёзд кнопками, каждая — под палец. */
+.stars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.star-btn {
+  flex: none;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--accent);
+  font: inherit;
+  font-size: 1.375rem;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
 /* «Как вчера» и шаблоны, пока идёт запись. */
 .link-btn:disabled {
   opacity: 0.5;

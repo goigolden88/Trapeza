@@ -131,11 +131,39 @@ describe('правка записи — Р-18', () => {
 
   it('одна порция и пустые поля снимаются; время приводится; заметка без пробелов', () => {
     const read = readIntake(
-      { meal: 'dinner', portions: '1', grams: '', at: '9:05', note: '  в кафе ' },
+      { meal: 'dinner', portions: '1', grams: '', at: '9:05', note: '  в кафе ', rating: undefined },
       { ...record, portions: 2, grams: 300, note: 'старое' },
       [],
     )
     expect(read).toEqual({ record: { ...record, meal: 'dinner', at: '09:05', note: 'в кафе' } })
+  })
+
+  it('оценка — Р-65: в форму идёт законная, кривая — как нет', () => {
+    expect(intakeInput({ ...record, rating: 4 }).rating).toBe(4)
+    expect(intakeInput(record).rating).toBeUndefined()
+    expect(intakeInput({ ...record, rating: 7 }).rating).toBeUndefined()
+    expect(intakeInput({ ...record, rating: 2.5 }).rating).toBeUndefined()
+    expect(intakeInput({ ...record, rating: '5' as unknown as number }).rating).toBeUndefined()
+  })
+
+  it('оценка — поставить, сменить, снять', () => {
+    const put = readIntake({ ...intakeInput(record), rating: 3 }, record, [])
+    expect(put).toEqual({ record: { ...record, rating: 3 } })
+    const rated = { ...record, rating: 3 }
+    expect(readIntake({ ...intakeInput(rated), rating: 5 }, rated, [])).toEqual({ record: { ...record, rating: 5 } })
+    const cleared = readIntake({ ...intakeInput(rated), rating: undefined }, rated, [])
+    expect(cleared).toEqual({ record })
+    expect('record' in cleared && 'rating' in cleared.record).toBe(false)
+  })
+
+  it('оценка — кривая в записи снимается при сохранении, кривая в форме — отказ', () => {
+    const odd = { ...record, rating: 9 }
+    const read = readIntake(intakeInput(odd), odd, [])
+    expect('record' in read && 'rating' in read.record).toBe(false)
+    const input = intakeInput(record)
+    for (const rating of [0, 6, 3.5, Number.NaN]) {
+      expect(readIntake({ ...input, rating }, record, [])).toEqual({ problem: 'Оценка — от 1 до 5 звёзд' })
+    }
   })
 
   it('кривые поля и то же блюдо в приёме, куда переезжает запись, — отказ', () => {
