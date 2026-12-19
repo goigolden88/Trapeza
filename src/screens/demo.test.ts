@@ -14,6 +14,7 @@ import { config } from '../app/config.ts'
 import { planSize, reconcilePlan } from '../modules/food/catalog.ts'
 import { nameId } from '../modules/food/names.ts'
 import { checkWeek, indexDays, NORM_MIN_WEEKS, normHistory } from '../modules/food/norms.ts'
+import { SHOPPING_MIN_DAYS, shoppingList } from '../modules/food/shopping.ts'
 import { activeSkips, liftedSkips, MAIN_MEALS } from '../modules/food/skips.ts'
 import { DEMO_DAYS, demo } from './demo.ts'
 
@@ -95,6 +96,15 @@ describe.each(DAYS)('демо от %s', (day) => {
     expect(verdicts).toContain('Сладкое:failed')
     expect(verdicts).toContain('Рыба:met')
     expect(verdicts).toContain('Рыба:failed')
+  })
+
+  it('«Покупки»: список, «не готовятся дома» и «без состава» — Р-67', () => {
+    const list = shoppingList(data.intake, new Map(data.dishes.map((each) => [each.id, each])), day)
+    expect(list.logged).toBe(list.windowDays)
+    expect(list.logged).toBeGreaterThanOrEqual(SHOPPING_MIN_DAYS)
+    expect(list.groups.length).toBeGreaterThan(1)
+    expect(list.notAtHome).toBe(1)
+    expect(list.missing.length).toBeGreaterThan(0)
   })
 
   it('«Месяц» дня входа или прошлый — с несколькими полными неделями', () => {

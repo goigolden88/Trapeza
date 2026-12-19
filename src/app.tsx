@@ -10,6 +10,7 @@ import { Feed } from './screens/Feed.tsx'
 import { Help } from './screens/Help.tsx'
 import { Today } from './screens/Today.tsx'
 import { Settings } from './screens/Settings.tsx'
+import { Shopping } from './screens/Shopping.tsx'
 import { Week } from './screens/Week.tsx'
 
 /**
@@ -56,6 +57,8 @@ export function App() {
             <Route path="feed" element={<Feed />} />
             {/* Справка: вход — «?» в шапке «Сегодня». */}
             <Route path="help" element={<Help />} />
+            {/* Покупки: не вкладка — значок в шапке «Сегодня» (Р-40, Р-67). */}
+            <Route path="shopping" element={<Shopping />} />
             {/* Незнакомый адрес — на главный. Так и ярлык на экран, которого
                 ещё нет, открывает приложение, а не пустоту. */}
             <Route path="*" element={<Navigate to="/" replace />} />
