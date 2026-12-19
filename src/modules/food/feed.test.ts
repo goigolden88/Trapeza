@@ -111,6 +111,19 @@ describe('раздел markdown', () => {
     expect(all.split('\n').slice(-4)).toEqual(['### Дата не разобрана', '', '- «когда-то» — 1 порция', '  - Обед: Компот'])
   })
 
+  it('оценка — в строке записи между временем и заметкой; кривая — не видна (Р-65)', () => {
+    const coffee: Dish = { id: 'dish:кофе', updatedAt: at, name: 'Кофе' }
+    const day = [
+      eaten('2026-05-04', 'breakfast', 'кофе', { at: '09:30', rating: 5, note: 'у дома' }),
+      eaten('2026-05-04', 'lunch', 'кофе', { rating: 2 }),
+      eaten('2026-05-04', 'dinner', 'кофе', { rating: 7, note: 'на вокзале' }),
+    ]
+    const lines = intakeMarkdown(day, [coffee]).split('\n')
+    expect(lines).toContain('  - Завтрак: Кофе (09:30, ★5, у дома)')
+    expect(lines).toContain('  - Обед: Кофе (★2)')
+    expect(lines).toContain('  - Ужин: Кофе (на вокзале)')
+  })
+
   it('записей нет — так и сказано', () => {
     expect(intakeMarkdown([], dishes)).toBe('Записей нет.')
     expect(intakeMarkdown(march, dishes, monthPeriod('2026-05'))).toBe('Записей нет.')

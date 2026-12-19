@@ -1143,6 +1143,45 @@ async function scenario() {
   const edited = await screen()
   check('правка записи: порции шагом ½ и время', has(edited, 'Щи · 1,5 порции · 14:05'), line(edited, 'Щи ·'))
 
+  // Оценка (Р-65): только в правке записи — тап по звезде ставит, по
+  // выбранной снимает; в строке записи «★3», на «Блюдах» — средняя с основанием.
+  const starsOf = `[...document.querySelectorAll('.stars .star-btn')].map((el) => el.textContent.trim()).join('')`
+  await act(`document.querySelector('[aria-label="Поправить: Щи"]')?.click()`)
+  await sleep(400)
+  const starsBefore = await run(starsOf)
+  await act(`document.querySelector('.stars [aria-label="3 из 5"]')?.click()`)
+  await sleep(200)
+  const starsPut = await run(starsOf)
+  await act(`document.querySelector('.stars [aria-label="3 из 5"]')?.click()`)
+  await sleep(200)
+  const starsCleared = await run(starsOf)
+  await act(`document.querySelector('.stars [aria-label="3 из 5"]')?.click()`)
+  await sleep(200)
+  const starSizes = await run(`[...document.querySelectorAll('.stars .star-btn')].map((el) => Math.round(el.getBoundingClientRect().height))`)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(700)
+  const rated = await screen()
+  check(
+    'оценка в правке записи: звезда ставит, повторный тап снимает; в строке записи «★3» — Р-65',
+    starsBefore === '☆☆☆☆☆' && starsPut === '★★★☆☆' && starsCleared === '☆☆☆☆☆' &&
+      has(rated, 'Щи · 1,5 порции · 14:05 · ★3') && starSizes?.every((size) => size >= 44),
+    `${starsBefore} → ${starsPut} → ${starsCleared}; высоты ${JSON.stringify(starSizes)}; ${line(rated, 'Щи ·')}`,
+  )
+  await go('/dishes')
+  await unfold('Супы')
+  const ratedRow = await run(`[...document.querySelectorAll('.cat__name')].find((el) => el.textContent.trim().startsWith('Щи'))?.textContent.trim() ?? ''`)
+  await act(`startsWith('.cat__name', 'Щи')?.click()`)
+  await sleep(500)
+  const ratedCard = await run(`document.querySelector('.cat__body')?.innerText ?? ''`)
+  await act(`startsWith('.cat__name', 'Щи')?.click()`)
+  await sleep(400)
+  check(
+    '«Блюда»: у блюда с оценкой — средняя в строке и с основанием в карточке — Р-65, Р-01',
+    has(ratedRow, '★ 3,0 (1)') && has(ratedCard, 'Оценка 3,0 из 5 — по 1 записи из 1'),
+    `${ratedRow}; ${line(ratedCard, 'Оценка')}`,
+  )
+  await go('/')
+
   // Перезагрузка — запись на месте: полная загрузка по ярлыку, адрес
   // отличается не только хешем. Прошлый день — из адреса.
   await open(`${APP}?go=write`)

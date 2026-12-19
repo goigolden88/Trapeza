@@ -24,6 +24,7 @@ import { applyDish, dishFacts, dishInput, nameProblemText, readDish, type DishIn
 import { aisleName, ingredientText, NOT_AT_HOME, PRODUCT_FORMS } from '../modules/food/ingredients.ts'
 import { FORMS, MEAL_NAMES, MEALS } from '../modules/food/labels.ts'
 import { cleanName, nameProblem, normName } from '../modules/food/names.ts'
+import { dishRatingLong, dishRatings, dishRatingShort, type DishRating } from '../modules/food/rating.ts'
 import { RECIPE_TEMPLATE, recipePrompt } from '../modules/food/recipe.ts'
 import {
   checkTemplateName,
@@ -395,6 +396,7 @@ function RecipeField({
 
 function DishList({ dishes, data, save }: { dishes: Dish[]; data: Data; save: Save }) {
   const [open, setOpen] = useState<string | null>(null)
+  const ratings = dishRatings(data.intake, data.dishes)
   return (
     <ul className="plain">
       {dishes.map((dish) => (
@@ -402,6 +404,7 @@ function DishList({ dishes, data, save }: { dishes: Dish[]; data: Data; save: Sa
           key={dish.id}
           dish={dish}
           data={data}
+          rating={ratings.get(dish.id)}
           save={save}
           open={open === dish.id}
           onToggle={() => setOpen(open === dish.id ? null : dish.id)}
@@ -414,12 +417,15 @@ function DishList({ dishes, data, save }: { dishes: Dish[]; data: Data; save: Sa
 function DishRow({
   dish,
   data,
+  rating,
   save,
   open,
   onToggle,
 }: {
   dish: Dish
   data: Data
+  /** средняя оценка блюда; нет оценок — нет (Р-65) */
+  rating: DishRating | undefined
   save: Save
   open: boolean
   onToggle: () => void
@@ -435,14 +441,27 @@ function DishRow({
           {dish.recipe && <span className="muted"> · рецепт</span>}
           {/* Состав — и пустой: «не готовится дома» тоже заполнено (Р-66). */}
           {dish.ingredients !== undefined && <span className="muted"> · состав</span>}
+          {rating && <span className="muted"> · {dishRatingShort(rating)}</span>}
         </button>
       </div>
-      {open && <DishEditor dish={dish} data={data} save={save} onDone={onToggle} />}
+      {open && <DishEditor dish={dish} data={data} rating={rating} save={save} onDone={onToggle} />}
     </li>
   )
 }
 
-function DishEditor({ dish, data, save, onDone }: { dish: Dish; data: Data; save: Save; onDone: () => void }) {
+function DishEditor({
+  dish,
+  data,
+  rating,
+  save,
+  onDone,
+}: {
+  dish: Dish
+  data: Data
+  rating: DishRating | undefined
+  save: Save
+  onDone: () => void
+}) {
   const [input, setInput] = useState<DishInput>(() => dishInput(dish))
   const [problem, setProblem] = useState('')
 
@@ -458,6 +477,8 @@ function DishEditor({ dish, data, save, onDone }: { dish: Dish; data: Data; save
 
   return (
     <div className="cat__body">
+      {/* Число с основанием (Р-01): по скольким записям из всех записей блюда. */}
+      {rating && <p className="muted">{dishRatingLong(rating)}</p>}
       <form
         className="form"
         noValidate

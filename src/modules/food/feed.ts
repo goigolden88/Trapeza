@@ -24,6 +24,7 @@ import { escapeMarkdown as md, feedHeading, type FeedItem } from '../../shared/c
 import type { Category, Dish, Intake, Meal } from '../../app/model.ts'
 import { kcalText, sumKcal } from './kcal.ts'
 import { FORMS, formatNumber, MEAL_NAMES, MEALS, portions, WEEKDAYS_SHORT } from './labels.ts'
+import { ratingText } from './rating.ts'
 import { recordPortions, summarize } from './summary.ts'
 
 /** Имя блюда записи; блюда нет вовсе — так и сказано. Надгробие — своим последним именем. */
@@ -125,9 +126,9 @@ function dayLabel(date: DateStr): string {
   return `${formatDate(date).slice(0, 5)}, ${weekday}`
 }
 
-/** «Каша ×2 (09:30, в кафе)» — блюдо с порцией, временем и заметкой. */
+/** «Кофе ×2 (09:30, ★5, у дома)» — блюдо с порцией, временем, оценкой (Р-65) и заметкой. */
 function recordText(record: Intake, dishes: ReadonlyMap<string, Dish>): string {
-  const extras = [record.at ?? '', record.note ? md(record.note) : ''].filter(Boolean)
+  const extras = [record.at ?? '', ratingText(record), record.note ? md(record.note) : ''].filter(Boolean)
   return `${md(dishName(dishes, record))}${amountOf(record)}${extras.length > 0 ? ` (${extras.join(', ')})` : ''}`
 }
 

@@ -11,6 +11,7 @@ import type { Category, Dish, Intake, Meal } from '../../app/model.ts'
 import { timeOf } from './import.ts'
 import { portions as portionsText } from './labels.ts'
 import { cleanName, nameProblem, type NameProblem } from './names.ts'
+import { RATING_MAX, ratingOf } from './rating.ts'
 import { cleanRecipe } from './recipe.ts'
 
 /** Поля формы блюда — как их видит человек: строками. */
@@ -128,8 +129,18 @@ export function dishFacts(dish: Dish): string {
 /** Шаг кнопок «−» и «+» у порций (Р-18). */
 export const PORTION_STEP = 0.5
 
-/** Поля правки записи — строками, как в форме. */
-export type IntakeInput = { meal: Meal; portions: string; grams: string; at: string; note: string }
+/**
+ * Поля правки записи — строками, как в форме. Оценка — числом звёзд
+ * или `undefined`: её ставят кнопками, а не вводят (Р-65).
+ */
+export type IntakeInput = {
+  meal: Meal
+  portions: string
+  grams: string
+  at: string
+  note: string
+  rating: number | undefined
+}
 
 function numberText(value: number | undefined): string {
   return value === undefined ? '' : String(value).replace('.', ',')
@@ -142,6 +153,8 @@ export function intakeInput(record: Intake): IntakeInput {
     grams: numberText(record.grams),
     at: record.at ?? '',
     note: record.note ?? '',
+    // Кривая оценка в форму не идёт: «Сохранить» её снимет.
+    rating: ratingOf(record),
   }
 }
 
@@ -172,6 +185,9 @@ export function readIntake(
   if (grams === null || (grams !== undefined && grams <= 0)) return { problem: 'Граммы — число больше нуля' }
   const at = input.at.trim() ? timeOf(input.at) : undefined
   if (at === null) return { problem: 'Время — ЧЧ:ММ' }
+  if (input.rating !== undefined && ratingOf({ rating: input.rating }) === undefined) {
+    return { problem: `Оценка — от 1 до ${RATING_MAX} звёзд` }
+  }
 
   const twin = others.find(
     (other) => !other.deleted && other.id !== record.id && other.meal === input.meal && other.dishId === record.dishId,
@@ -179,7 +195,7 @@ export function readIntake(
   if (twin) return { problem: 'В этом приёме это блюдо уже записано — поправьте порции там' }
 
   const next: Intake = { ...record, meal: input.meal }
-  const set = <K extends 'portions' | 'grams' | 'at' | 'note'>(key: K, value: Intake[K] | undefined) => {
+  const set = <K extends 'portions' | 'grams' | 'at' | 'note' | 'rating'>(key: K, value: Intake[K] | undefined) => {
     if (value === undefined) delete next[key]
     else next[key] = value
   }
@@ -187,6 +203,7 @@ export function readIntake(
   set('grams', grams)
   set('at', at)
   set('note', input.note.trim() || undefined)
+  set('rating', input.rating)
   return { record: next }
 }
 
