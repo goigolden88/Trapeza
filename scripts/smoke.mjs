@@ -945,6 +945,65 @@ async function scenario() {
     set(document.querySelector('[name="dish-portionGrams"]'), '350')
     set(document.querySelector('[name="dish-kcal100"]'), '32,5')
   `)
+  // Состав нового блюда (Р-66): три строки, средняя пустая — сохраняются две.
+  // Блок свёрнут, пока его не тронули; в сводке — «не заполнен».
+  const newFold = await run(`(() => {
+    const fold = [...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === 'Состав — на одну порцию')
+    return { expanded: fold?.getAttribute('aria-expanded') ?? '', summary: fold?.closest('section')?.querySelector('.fold__summary')?.textContent.trim() ?? '' }
+  })()`)
+  await unfold('Состав — на одну порцию')
+  for (let i = 0; i < 3; i++) {
+    await act(`byText('button', '+ продукт')?.click()`)
+    await sleep(200)
+  }
+  await act(`
+    const rows = [...document.querySelectorAll('.ingredient-row')]
+    const fill = (row, product, amount, unit, aisle) => {
+      set(row.querySelector('[name="ingredient-product"]'), product)
+      set(row.querySelector('[name="ingredient-amount"]'), amount)
+      for (const [name, value] of [['unit', unit], ['aisle', aisle]]) {
+        const select = row.querySelector('[name="ingredient-' + name + '"]')
+        select.value = value
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+    }
+    fill(rows[0], 'Капуста', '150', 'g', 'produce')
+    fill(rows[2], 'Картофель', '1,5', 'pcs', 'produce')
+  `)
+  await sleep(300)
+  // На 360×640 строка состава: продукт во всю ширину, количество, единица и
+  // отдел — второй строкой в ряд; касания не ниже 44; вбок не листается.
+  await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(500)
+  const rowFit = await run(`(() => {
+    const row = document.querySelector('.ingredient-row')
+    if (!row) return null
+    const box = (el) => el.getBoundingClientRect()
+    const product = row.querySelector('[name="ingredient-product"]')
+    const line = ['amount', 'unit', 'aisle'].map((name) => row.querySelector('[name="ingredient-' + name + '"]'))
+    const touch = [...row.querySelectorAll('input, select, button')].filter((el) => el.offsetParent !== null)
+    const labels = [...row.querySelectorAll('.field > span')]
+    return {
+      productFull: Math.round(box(product).width) >= Math.round(box(row).width) - 1,
+      oneLine: new Set(line.map((el) => Math.round(box(el).top))).size === 1 && box(line[0]).top > box(product).bottom,
+      small: touch.filter((el) => box(el).height < 44).map((el) => el.name || el.textContent.trim()),
+      outside: touch.filter((el) => box(el).left < 0 || box(el).right > innerWidth).map((el) => el.name || el.textContent.trim()),
+      cut: labels.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent.trim()),
+      sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }
+  })()`)
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(500)
+  check(
+    'на 360×640 строка состава: продукт во всю ширину, количество, единица и отдел — второй строкой, касания от 44 — Р-66',
+    rowFit?.productFull === true &&
+      rowFit.oneLine === true &&
+      rowFit.small.length === 0 &&
+      rowFit.outside.length === 0 &&
+      rowFit.cut.length === 0 &&
+      rowFit.sideways === 0,
+    JSON.stringify(rowFit),
+  )
   await act(`byText('button', 'Добавить')?.click()`)
   await sleep(700)
   await unfold('Супы')
@@ -1019,37 +1078,82 @@ async function scenario() {
     `заготовка ${JSON.stringify(template.slice(0, 20))}; сохранено ${savedRecipe === recipeText}; ${line(withRecipe, 'Щи ·')}; промпт ${JSON.stringify(promptText.slice(0, 60))}`,
   )
 
-  // ─ Состав блюда (Р-66), дописанный импортом выше: в списке — пометка,
-  // в карточке — строки на чтение с отделом; `[]` — «Не готовится дома».
-  // До слияния с «БОРЩом» ниже: его поздняя правка — без состава.
+  // ─ Состав блюда (Р-66): у борща и компота — дописанный импортом выше, у щей —
+  // заведённый формой и переживший сохранение рецепта. В списке — пометка,
+  // в форме блюда — строки полями по порядку; `[]` — флажок «Не готовится дома»,
+  // строки спрятаны. До слияния с «БОРЩом» ниже: его поздняя правка — без состава.
   const card = async (name) => {
+    const rowOf = `startsWith('.cat__name', ${JSON.stringify(name)})?.closest('.cat')`
+    // Блок «Состав» именно этого блюда: открытой может быть и другая карточка.
+    const foldOf = `[...(${rowOf}?.querySelectorAll('.fold__btn') ?? [])].find((el) => el.textContent.trim() === 'Состав — на одну порцию')`
     await act(`startsWith('.cat__name', ${JSON.stringify(name)})?.click()`)
     await sleep(500)
-    // Блок «Состав на порцию» именно этого блюда: открытой может быть и другая карточка.
-    const text = await act(`
-      const row = startsWith('.cat__name', ${JSON.stringify(name)})?.closest('.cat')
-      const fold = [...(row?.querySelectorAll('.fold__btn') ?? [])].find((el) => el.textContent.trim() === 'Состав на порцию')
-      return fold?.closest('section')?.innerText ?? ''
+    await act(`
+      const fold = ${foldOf}
+      if (fold?.getAttribute('aria-expanded') === 'false') fold.click()
+    `)
+    await sleep(400)
+    const seen = await act(`
+      const section = ${foldOf}?.closest('section')
+      return {
+        summary: section?.querySelector('.fold__summary')?.textContent.trim() ?? '',
+        notAtHome: section?.querySelector('[name="dish-not-at-home"]')?.checked ?? null,
+        rows: [...(section?.querySelectorAll('.ingredient-row') ?? [])].map((el) =>
+          ['product', 'amount', 'unit', 'aisle'].map((key) => el.querySelector('[name="ingredient-' + key + '"]')?.value ?? null),
+        ),
+      }
     `)
     await act(`startsWith('.cat__name', ${JSON.stringify(name)})?.click()`)
     await sleep(400)
-    return text
+    return seen
   }
   await unfold('Напитки')
   await unfold('Без категории')
   const withIngredients = await screen()
   const borschCard = await card('Борщ')
   const compotCard = await card('Компот')
+  const shchiCard = await card('Щи')
   check(
-    'состав: в списке «· состав», в карточке борща строки с отделом, у компота «Не готовится дома» — Р-66',
-    has(line(withIngredients, 'Борщ'), '· состав') &&
-      has(line(withIngredients, 'Компот'), '· состав') &&
-      !has(line(withIngredients, 'Щи'), '· состав') &&
-      has(borschCard, 'Свёкла — 100 г') &&
-      has(borschCard, 'Овощи и фрукты') &&
-      has(borschCard, 'Соль — по вкусу') &&
-      has(compotCard, 'Не готовится дома — в покупки не входит'),
-    `${line(withIngredients, 'Борщ')}; ${line(withIngredients, 'Компот')}; ${line(borschCard, 'Свёкла')}; ${line(compotCard, 'дома')}`,
+    'состав в форме блюда: блок свёрнут; борщ из импорта, щи — две строки из трёх, пустая отброшена; компот — «Не готовится дома» — Р-66',
+    newFold?.expanded === 'false' &&
+      newFold.summary === '· не заполнен' &&
+      ['Борщ', 'Компот', 'Щи'].every((name) => has(line(withIngredients, `${name} ·`), '· состав')) &&
+      JSON.stringify(borschCard?.rows) ===
+        JSON.stringify([['Свёкла', '100', 'g', 'produce'], ['Соль', '', '', 'grocery']]) &&
+      borschCard.summary === '· 2 продукта' &&
+      JSON.stringify(shchiCard?.rows) ===
+        JSON.stringify([['Капуста', '150', 'g', 'produce'], ['Картофель', '1,5', 'pcs', 'produce']]) &&
+      shchiCard.notAtHome === false &&
+      compotCard?.notAtHome === true &&
+      compotCard.rows.length === 0 &&
+      compotCard.summary === '· не готовится дома',
+    JSON.stringify({ newFold, borschCard, shchiCard, compotCard }),
+  )
+
+  // Правка руками: у щей — количество капусты, флажок у борща туда и обратно
+  // строк не стирает; кривое количество — отказ с номером строки.
+  await act(`startsWith('.cat__name', 'Щи')?.click()`)
+  await sleep(500)
+  await act(`set(document.querySelector('.cat__body [name="ingredient-amount"]'), '0')`)
+  await act(`[...document.querySelectorAll('.cat__body button')].find((el) => el.textContent.trim() === 'Сохранить')?.click()`)
+  await sleep(500)
+  const refused = await run(`document.querySelector('.cat__body .error')?.textContent.trim() ?? ''`)
+  await act(`set(document.querySelector('.cat__body [name="ingredient-amount"]'), '200')`)
+  await act(`document.querySelector('.cat__body [name="dish-not-at-home"]')?.click()`)
+  await sleep(300)
+  const hidden = await run(`document.querySelectorAll('.cat__body .ingredient-row').length`)
+  await act(`document.querySelector('.cat__body [name="dish-not-at-home"]')?.click()`)
+  await sleep(300)
+  await act(`[...document.querySelectorAll('.cat__body button')].find((el) => el.textContent.trim() === 'Сохранить')?.click()`)
+  await sleep(800)
+  const shchiEdited = await card('Щи')
+  check(
+    'правка состава: кривое количество — отказ «Состав, строка 1», флажок прячет строки и возвращает, новое количество сохранилось — Р-66',
+    refused === 'Состав, строка 1: количество — число больше нуля' &&
+      hidden === 0 &&
+      JSON.stringify(shchiEdited?.rows?.[0]) === JSON.stringify(['Капуста', '200', 'g', 'produce']) &&
+      shchiEdited.rows.length === 2,
+    `${refused}; спрятано строк ${hidden}; ${JSON.stringify(shchiEdited)}`,
   )
 
   // ─ Слияние одноимённых (Р-12): «БОРЩ» с другого устройства, пришедший
