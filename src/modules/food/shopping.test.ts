@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import type { Dish, Ingredient, Intake } from '../../app/model.ts'
+import type { Dish, Ingredient, Intake, Unit } from '../../app/model.ts'
 import {
   arrangeLines,
   basisText,
   BIG_FROM,
   emptyText,
   fewText,
+  groupTitle,
+  groupTotal,
+  lineAmount,
   lineKey,
+  lineQuantity,
   missingText,
   notAtHomeText,
   periodChip,
@@ -20,6 +24,8 @@ import {
   shoppingText,
   shoppingWindow,
   type Shopping,
+  type ShoppingGroup,
+  type ShoppingLine,
 } from './shopping.ts'
 
 /** Пятница 18.12.2026: неделя с 14.12, окно — 16.11…13.12. */
@@ -197,7 +203,18 @@ describe('расчёт', () => {
     const list = shoppingList([a, b, c, d].map((each) => eat('2026-11-16', each.id)), mapOf([a, b, c, d]), TODAY)
     expect(list.groups.map((group) => group.aisle)).toEqual(['produce', 'dairy', 'other'])
     expect(shoppingText(list.groups, 1, new Set())).toBe(
-      ['Покупки на 1 день', '', 'Овощи и фрукты', '— Яблоко 1 шт', '', 'Молочное и яйца', '— Яйца 3 шт', '', 'Прочее', '— Хлеб 50 г'].join('\n'),
+      [
+        'Покупки на 1 день',
+        '',
+        'Овощи и фрукты — 1 шт',
+        '— Яблоко 1 шт',
+        '',
+        'Молочное и яйца — 3 шт',
+        '— Яйца 3 шт',
+        '',
+        'Прочее — 50 г',
+        '— Хлеб 50 г',
+      ].join('\n'),
     )
   })
 
@@ -238,6 +255,74 @@ describe('округление вверх', () => {
   })
 })
 
+/** Строка списка: `perDay` на один день — на периоде в 1 день количество то же. */
+function item(product: string, unit?: Unit, perDay?: number): ShoppingLine {
+  return { key: lineKey(product, unit), home: productKey(product), product, aisle: 'produce', ...(unit ? { unit } : {}), ...(perDay !== undefined ? { perDay } : {}) }
+}
+
+const group = (...lines: ShoppingLine[]): ShoppingGroup => ({ aisle: 'produce', lines })
+
+describe('итог отдела', () => {
+  const none = new Set<string>()
+
+  it('сумма показанных строками чисел', () => {
+    // 135 показано как 140, 5 — как 10: итог сходится с экраном, а не с 460.
+    const produce = group(item('Капуста', 'g', 135), item('Картофель', 'g', 320), item('Лимон', 'g', 5))
+    expect(produce.lines.map((line) => lineAmount(line, 1))).toEqual([140, 320, 10])
+    expect(groupTotal(produce, 1, none)).toBe('470 г')
+    expect(groupTitle(produce, 1, none)).toBe('Овощи и фрукты — 470 г')
+  })
+
+  it('строка в кг внутри отдела — её показанное число', () => {
+    // 1 150 показано «1,2 кг» — в сумму 1 200, не 1 150.
+    const produce = group(item('Картофель', 'g', 1150), item('Лук', 'g', 300))
+    expect(lineQuantity(produce.lines[0] as ShoppingLine, 1)).toBe('1,2 кг')
+    expect(lineAmount(produce.lines[0] as ShoppingLine, 1)).toBe(1200)
+    expect(groupTotal(produce, 1, none)).toBe('1,5 кг')
+  })
+
+  it('переход через тысячу — кг и л с одним знаком, вверх', () => {
+    expect(groupTotal(group(item('А', 'g', 600), item('Б', 'g', 520)), 1, none)).toBe('1,2 кг')
+    expect(groupTotal(group(item('А', 'g', 500), item('Б', 'g', 500)), 1, none)).toBe('1 кг')
+    expect(groupTotal(group(item('Сок', 'ml', 600), item('Молоко', 'ml', 450)), 1, none)).toBe('1,1 л')
+    expect(groupTotal(group(item('Сок', 'ml', 600), item('Молоко', 'ml', 390)), 1, none)).toBe('990 мл')
+  })
+
+  it('разные единицы — каждая отдельно, через « · », по порядку г, мл, шт', () => {
+    const mixed = group(item('Яйца', 'pcs', 2.1), item('Сок', 'ml', 500), item('А', 'g', 600), item('Б', 'g', 520))
+    expect(groupTotal(mixed, 1, none)).toBe('1,2 кг · 500 мл · 3 шт')
+    expect(groupTotal(group(item('Яйца', 'pcs', 2), item('Сок', 'ml', 500)), 1, none)).toBe('500 мл · 2 шт')
+  })
+
+  it('купленное вычитается; всё куплено — итога нет', () => {
+    const produce = group(item('Капуста', 'g', 140), item('Картофель', 'g', 320))
+    expect(groupTotal(produce, 1, new Set([lineKey('Капуста', 'g')]))).toBe('320 г')
+    const all = new Set(produce.lines.map((line) => line.key))
+    expect(groupTotal(produce, 1, all)).toBeNull()
+    expect(groupTitle(produce, 1, all)).toBe('Овощи и фрукты')
+  })
+
+  it('«по вкусу» не считается; только «по вкусу» — итога нет', () => {
+    expect(lineAmount(item('Укроп'), 1)).toBeNull()
+    expect(groupTotal(group(item('Укроп'), item('Лук', 'g', 50)), 1, none)).toBe('50 г')
+    expect(groupTotal(group(item('Укроп'), item('Соль')), 1, none)).toBeNull()
+    expect(groupTotal(group(), 1, none)).toBeNull()
+  })
+
+  it('итог следует за периодом', () => {
+    const porridge = dish('Каша', [
+      { product: 'Гречка', amount: 80, unit: 'g', aisle: 'grocery' },
+      { product: 'Пшено', amount: 60, unit: 'g', aisle: 'grocery' },
+    ])
+    const list = shoppingList(daysFrom('2026-11-16', 7).map((date) => eat(date, porridge.id)), mapOf([porridge]), TODAY)
+    const grocery = list.groups[0] as ShoppingGroup
+    expect(groupTotal(grocery, 3, none)).toBe('420 г')
+    // 14 дней: гречка 1 120 — «1,2 кг», пшено 840; 1 200 + 840 = 2 040 → 2,1 кг.
+    expect(flat(list, 14)).toEqual(['— Гречка 1,2 кг', '— Пшено 840 г'])
+    expect(groupTotal(grocery, 14, none)).toBe('2,1 кг')
+  })
+})
+
 describe('тексты', () => {
   it('основание, мало данных, периоды', () => {
     expect(basisText({ window: shoppingWindow(TODAY), windowDays: 28, logged: 25 })).toBe('по 4 неделям до 14.12 — учёт в 25 днях из 28')
@@ -256,9 +341,21 @@ describe('тексты', () => {
     ])
     const list = shoppingList([eat('2026-11-16', a.id)], mapOf([a]), TODAY)
     const bought = new Set([lineKey('Гречка', 'g'), lineKey('молоко', 'ml')])
-    expect(shoppingText(list.groups, 7, bought)).toBe(['Покупки на неделю', '', 'Бакалея', '— Пшено 420 г'].join('\n'))
+    expect(shoppingText(list.groups, 7, bought)).toBe(['Покупки на неделю', '', 'Бакалея — 420 г', '— Пшено 420 г'].join('\n'))
     const grocery = list.groups.find((group) => group.aisle === 'grocery')?.lines ?? []
     expect(arrangeLines(grocery, bought).map((line) => line.product)).toEqual(['Пшено', 'Гречка'])
+  })
+
+  it('«Поделиться» — итог отдела как на экране; без итога — название', () => {
+    const a = dish('Суп', [
+      { product: 'Картофель', amount: 135, unit: 'g', aisle: 'produce' },
+      { product: 'Морковь', amount: 50, unit: 'g', aisle: 'produce' },
+      { product: 'Соль', aisle: 'grocery' },
+    ])
+    const list = shoppingList([eat('2026-11-16', a.id)], mapOf([a]), TODAY)
+    expect(shoppingText(list.groups, 1, new Set([lineKey('морковь', 'g')]))).toBe(
+      ['Покупки на 1 день', '', 'Овощи и фрукты — 140 г', '— Картофель 140 г', '', 'Бакалея', '— Соль'].join('\n'),
+    )
   })
 
   it('ключи настройки — только строки', () => {
