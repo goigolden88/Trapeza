@@ -1,15 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import type { Category, Dish, Intake } from '../../app/model.ts'
+import type { Aisle, Category, Dish, Ingredient, Intake } from '../../app/model.ts'
 import {
   amountText,
   applyDish,
   dishFacts,
   dishInput,
+  emptyIngredient,
+  ingredientsSummary,
   intakeInput,
   readDish,
+  readIngredientRows,
   readIntake,
   stepPortions,
+  type IngredientInput,
 } from './forms.ts'
+import { UNIT_LIST } from './ingredients.ts'
 import { RECIPE_TEMPLATE } from './recipe.ts'
 
 const at = '2026-09-16T10:00:00.000Z'
@@ -27,13 +32,24 @@ describe('форма блюда', () => {
       kcal100: '49,5',
       kcalPortion: '',
       recipe: '',
+      ingredients: [],
+      notAtHome: false,
     })
     expect(dishInput().name).toBe('')
   })
 
   it('разбор: запятая, пробелы, пустое поле снимает свойство', () => {
     const read = readDish(
-      { name: '  Щи  ', categoryId: 'cat:супы', portionGrams: ' 350 ', kcal100: '32,5', kcalPortion: '', recipe: '' },
+      {
+        name: '  Щи  ',
+        categoryId: 'cat:супы',
+        portionGrams: ' 350 ',
+        kcal100: '32,5',
+        kcalPortion: '',
+        recipe: '',
+        ingredients: [],
+        notAtHome: false,
+      },
       [borsch],
       [soups],
     )
@@ -45,6 +61,7 @@ describe('форма блюда', () => {
         kcal100: 32.5,
         kcalPortion: undefined,
         recipe: undefined,
+        ingredients: undefined,
       },
     })
   })
@@ -77,6 +94,7 @@ describe('форма блюда', () => {
       kcal100: undefined,
       kcalPortion: 60,
       recipe: undefined,
+      ingredients: undefined,
     })
     expect(next).toEqual({ id: 'dish:борщ', updatedAt: at, name: 'Борщ красный', portionGrams: 250, kcalPortion: 60 })
     expect(Object.keys(next)).not.toContain('categoryId')
@@ -89,21 +107,116 @@ describe('форма блюда', () => {
     expect(readDish({ ...input, recipe: RECIPE_TEMPLATE }, [], [])).toHaveProperty('changes.recipe', undefined)
     const cleared = applyDish(
       { ...borsch, recipe: 'Порций: 6' },
-      { name: 'Борщ', categoryId: undefined, portionGrams: undefined, kcal100: undefined, kcalPortion: undefined, recipe: undefined },
+      {
+        name: 'Борщ',
+        categoryId: undefined,
+        portionGrams: undefined,
+        kcal100: undefined,
+        kcalPortion: undefined,
+        recipe: undefined,
+        ingredients: undefined,
+      },
     )
     expect(Object.keys(cleared)).not.toContain('recipe')
   })
 
-  it('правка в форме состав не стирает: полей состава в форме нет (Р-66)', () => {
-    const ingredients = [{ product: 'Свёкла', amount: 100, unit: 'g' as const }]
-    const changes = { name: 'Борщ', categoryId: undefined, portionGrams: 250, kcal100: undefined, kcalPortion: undefined, recipe: undefined }
-    expect(applyDish({ ...borsch, ingredients }, changes).ingredients).toEqual(ingredients)
-    expect(applyDish({ ...borsch, ingredients: [] }, changes).ingredients).toEqual([])
+  it('правка остальных полей состав не теряет: форма возвращает его как был (Р-66)', () => {
+    const ingredients: Ingredient[] = [
+      { product: 'Свёкла', amount: 100, unit: 'g', aisle: 'produce' },
+      { product: 'Сметана', amount: 0.5, unit: 'pcs', aisle: 'dairy' },
+      { product: 'Соль' },
+    ]
+    for (const list of [ingredients, []]) {
+      const dish = { ...borsch, ingredients: list }
+      const read = readDish({ ...dishInput(dish), portionGrams: '250' }, [dish], [soups], dish.id)
+      if (!('changes' in read)) throw new Error(read.problem)
+      const next = applyDish(dish, read.changes)
+      expect(next.portionGrams).toBe(250)
+      expect(next.ingredients).toEqual(list)
+    }
+  })
+
+  it('форма снимает состав: ни одной строки — поля нет, «не заполнен»', () => {
+    const dish = { ...borsch, ingredients: [{ product: 'Свёкла' }] }
+    const read = readDish({ ...dishInput(dish), ingredients: [] }, [dish], [soups], dish.id)
+    if (!('changes' in read)) throw new Error(read.problem)
+    expect(Object.keys(applyDish(dish, read.changes))).not.toContain('ingredients')
   })
 
   it('строка свойств', () => {
     expect(dishFacts(borsch)).toBe('порция 300 г · 49,5 ккал/100 г')
     expect(dishFacts(kissel)).toBe('')
+  })
+})
+
+describe('состав в форме блюда — Р-66', () => {
+  const row = (product: string, amount = '', unit: IngredientInput['unit'] = '', aisle: Aisle = 'other'): IngredientInput => ({
+    product,
+    amount,
+    unit,
+    aisle,
+  })
+
+  it('строки состава в форму: число с запятой, без единицы и отдела — пусто и «Прочее»', () => {
+    const input = dishInput({
+      ...borsch,
+      ingredients: [{ product: 'Сметана', amount: 0.5, unit: 'pcs', aisle: 'dairy' }, { product: 'Соль' }],
+    })
+    expect(input.ingredients).toEqual([row('Сметана', '0,5', 'pcs', 'dairy'), row('Соль')])
+    expect(input.notAtHome).toBe(false)
+    expect(dishInput({ ...borsch, ingredients: [] }).notAtHome).toBe(true)
+    expect(emptyIngredient()).toEqual(row(''))
+  })
+
+  it('разбор: порядок как ввели, пустые строки отбрасываются, запятая в числе', () => {
+    const read = readIngredientRows(
+      [row(' Свёкла ', '100', 'g', 'produce'), row('   ', '5', 'g'), row('Сметана', '0,5', 'pcs', 'dairy'), row('Соль')],
+      false,
+    )
+    expect(read).toEqual({
+      ingredients: [
+        { product: 'Свёкла', amount: 100, unit: 'g', aisle: 'produce' },
+        { product: 'Сметана', amount: 0.5, unit: 'pcs', aisle: 'dairy' },
+        { product: 'Соль' },
+      ],
+    })
+  })
+
+  it('единица без количества не пишется; «Прочее» — как отдел не указан', () => {
+    expect(readIngredientRows([row('Укроп', '', 'g', 'other')], false)).toEqual({ ingredients: [{ product: 'Укроп' }] })
+  })
+
+  it('ни одной строки и флажок снят — поле снимается', () => {
+    expect(readIngredientRows([], false)).toEqual({ ingredients: undefined })
+    expect(readIngredientRows([row(''), row('  ')], false)).toEqual({ ingredients: undefined })
+  })
+
+  it('флажок «Не готовится дома» — пустой состав, строки не читаются и не мешают', () => {
+    expect(readIngredientRows([row('Свёкла', 'много', 'g')], true)).toEqual({ ingredients: [] })
+    expect(readIngredientRows([], true)).toEqual({ ingredients: [] })
+  })
+
+  it('кривое количество и количество без единицы — отказ с номером строки, как в форме', () => {
+    for (const amount of ['0', '-1', 'много']) {
+      expect(readIngredientRows([row(''), row('Свёкла', amount, 'g')], false)).toEqual({
+        problem: 'Состав, строка 2: количество — число больше нуля',
+      })
+    }
+    expect(readIngredientRows([row('Свёкла', '100')], false)).toEqual({
+      problem: `Состав, строка 1: количество без единицы — выберите из ${UNIT_LIST}`,
+    })
+  })
+
+  it('отказ состава — отказ всей формы', () => {
+    const input = { ...dishInput(), name: 'Щи', ingredients: [row('Капуста', '0', 'g')] }
+    expect(readDish(input, [], [])).toEqual({ problem: 'Состав, строка 1: количество — число больше нуля' })
+    expect(readDish({ ...input, notAtHome: true }, [], [])).toHaveProperty('changes.ingredients', [])
+  })
+
+  it('сводка блока: число продуктов, «не заполнен», «не готовится дома»', () => {
+    expect(ingredientsSummary({ ingredients: [row('Свёкла'), row(' '), row('Соль')], notAtHome: false })).toBe('2 продукта')
+    expect(ingredientsSummary({ ingredients: [row('')], notAtHome: false })).toBe('не заполнен')
+    expect(ingredientsSummary({ ingredients: [row('Свёкла')], notAtHome: true })).toBe('не готовится дома')
   })
 })
 
