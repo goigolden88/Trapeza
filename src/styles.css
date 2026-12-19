@@ -364,19 +364,54 @@
   align-self: flex-start;
 }
 
-/* Состав блюда (Р-66): строка — продукт с количеством, под ней отдел мелко. */
-.ingredients {
+/* Состав блюда в форме (Р-66): строка — номер и «Убрать», продукт во всю
+   ширину, второй строкой количество, единица и отдел. Номер — тот, что
+   называет причина отказа: «Состав, строка 2». */
+.ingredient-rows {
   list-style: none;
-  margin: 0;
+  margin: 0 0 0.5rem;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.375rem;
 }
 
-.ingredients__aisle {
-  display: block;
+.ingredient-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.5rem 0 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.ingredient-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   font-size: 13px;
+}
+
+.ingredient-row__remove {
+  min-height: 44px;
+}
+
+/* Количество и единица — узкие, отдел — остаток. Колонкам — min-width: 0,
+   иначе выбор отдела распирает строку вбок по самому длинному названию. */
+.ingredient-row__line {
+  display: grid;
+  grid-template-columns: minmax(0, 4.5rem) minmax(0, 4.5rem) minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.ingredient-row__line .field {
+  min-width: 0;
+}
+
+.ingredient-row__line select,
+.ingredient-row__line input {
+  width: 100%;
+  min-width: 0;
+  padding: 0 0.5rem;
 }
 
 /* Группа категорий на «Блюдах» (Р-64): заголовок — не кнопка, не сворачивается;

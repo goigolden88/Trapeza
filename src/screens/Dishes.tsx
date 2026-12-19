@@ -20,8 +20,27 @@ import {
   restoreCategory,
   sortCategories,
 } from '../modules/food/catalog.ts'
-import { applyDish, dishFacts, dishInput, nameProblemText, readDish, type DishInput } from '../modules/food/forms.ts'
-import { aisleName, ingredientText, NOT_AT_HOME, PRODUCT_FORMS } from '../modules/food/ingredients.ts'
+import {
+  applyDish,
+  dishFacts,
+  dishInput,
+  emptyIngredient,
+  ingredientsSummary,
+  nameProblemText,
+  readDish,
+  type DishInput,
+  type IngredientInput,
+} from '../modules/food/forms.ts'
+import {
+  AISLE_NAMES,
+  aisleOf,
+  AISLES,
+  DEFAULT_AISLE,
+  NOT_AT_HOME,
+  UNIT_NAMES,
+  unitOf,
+  UNITS,
+} from '../modules/food/ingredients.ts'
 import { FORMS, MEAL_NAMES, MEALS } from '../modules/food/labels.ts'
 import { cleanName, nameProblem, normName } from '../modules/food/names.ts'
 import { dishRatingLong, dishRatings, dishRatingShort, type DishRating } from '../modules/food/rating.ts'
@@ -304,7 +323,7 @@ function DishFields({
   input: DishInput
   categories: Category[]
   onChange: (input: DishInput) => void
-  /** Новое блюдо или правка: у их блоков «Рецепт» своя свёрнутость. */
+  /** Новое блюдо или правка: у их блоков «Рецепт» и «Состав» своя свёрнутость. */
   where: 'new' | 'edit'
 }) {
   const number = (key: 'portionGrams' | 'kcal100' | 'kcalPortion', label: string) => (
@@ -334,9 +353,130 @@ function DishFields({
       {number('kcal100', 'Ккал на 100 г')}
       {number('kcalPortion', 'Ккал на порцию — если граммы не подходят')}
       <RecipeField input={input} onChange={onChange} where={where} />
+      <IngredientsField input={input} onChange={onChange} where={where} />
     </>
   )
 }
+
+/**
+ * Состав на одну порцию (Р-66) — рядом с рецептом, как он: часть блюда,
+ * своего экрана нет. Правкой руками чинят то, что угадал ИИ, и заполняют
+ * новые блюда без него. Флажок «Не готовится дома» прячет строки, но не
+ * стирает: снят — они на месте. Разбор и отказы — `readIngredientRows`.
+ */
+function IngredientsField({
+  input,
+  onChange,
+  where,
+}: {
+  input: DishInput
+  onChange: (input: DishInput) => void
+  where: 'new' | 'edit'
+}) {
+  const rows = input.ingredients
+  const setRows = (ingredients: IngredientInput[]) => onChange({ ...input, ingredients })
+  const setRow = (index: number, patch: Partial<IngredientInput>) =>
+    setRows(rows.map((row, at) => (at === index ? { ...row, ...patch } : row)))
+
+  return (
+    <Fold id={`dishes:${where}:ingredients`} title="Состав — на одну порцию" summary={ingredientsSummary(input)} sub folded>
+      <label className="check">
+        <input
+          type="checkbox"
+          name="dish-not-at-home"
+          checked={input.notAtHome}
+          onChange={(event) => onChange({ ...input, notAtHome: event.target.checked })}
+        />
+        {NOT_AT_HOME}
+      </label>
+      {input.notAtHome ? (
+        <p className="muted">{NOT_AT_HOME_NOTE}</p>
+      ) : (
+        <>
+          <p className="muted">{INGREDIENTS_NOTE}</p>
+          {rows.length > 0 && (
+            <ol className="ingredient-rows">
+              {rows.map((row, index) => (
+                <li key={index} className="ingredient-row">
+                  <div className="ingredient-row__head">
+                    <span className="muted">Строка {index + 1}</span>
+                    <button
+                      type="button"
+                      className="link-btn ingredient-row__remove"
+                      aria-label={`Убрать строку ${index + 1}${row.product.trim() ? `: ${row.product.trim()}` : ''}`}
+                      onClick={() => setRows(rows.filter((_, at) => at !== index))}
+                    >
+                      Убрать
+                    </button>
+                  </div>
+                  <label className="field">
+                    <span>Продукт</span>
+                    <input
+                      name="ingredient-product"
+                      value={row.product}
+                      onChange={(event) => setRow(index, { product: event.target.value })}
+                    />
+                  </label>
+                  <div className="ingredient-row__line">
+                    <label className="field">
+                      <span>Сколько</span>
+                      <input
+                        name="ingredient-amount"
+                        inputMode="decimal"
+                        value={row.amount}
+                        onChange={(event) => setRow(index, { amount: event.target.value })}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Единица</span>
+                      <select
+                        name="ingredient-unit"
+                        value={row.unit}
+                        onChange={(event) => setRow(index, { unit: unitOf(event.target.value) ?? '' })}
+                      >
+                        <option value="">—</option>
+                        {UNITS.map((unit) => (
+                          <option key={unit} value={unit}>
+                            {UNIT_NAMES[unit]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span>Отдел</span>
+                      <select
+                        name="ingredient-aisle"
+                        value={row.aisle}
+                        title={AISLE_NAMES[row.aisle]}
+                        onChange={(event) => setRow(index, { aisle: aisleOf(event.target.value) ?? DEFAULT_AISLE })}
+                      >
+                        {AISLES.map((aisle) => (
+                          <option key={aisle} value={aisle}>
+                            {AISLE_NAMES[aisle]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+          <div className="form__actions">
+            <button type="button" className="btn" onClick={() => setRows([...rows, emptyIngredient()])}>
+              + продукт
+            </button>
+          </div>
+        </>
+      )}
+    </Fold>
+  )
+}
+
+/** Подсказки блока «Состав» — словами, без чисел (CLAUDE.md, «Правила интерфейса»). */
+const INGREDIENTS_NOTE =
+  'Сколько продукта уходит на одну порцию. Без количества — «по вкусу». Из состава «Покупки» считают список.'
+const NOT_AT_HOME_NOTE = 'Кафе, фастфуд, доставка: строки состава спрятаны, в «Покупки» блюдо не входит.'
 
 /**
  * Рецепт — текст по заготовке (Р-39). Своего экрана у него нет: он часть
@@ -488,7 +628,6 @@ function DishEditor({
         }}
       >
         <DishFields input={input} categories={data.categories} onChange={setInput} where="edit" />
-        <DishIngredients dish={dish} />
         {problem && <p className="error">{problem}</p>}
         <div className="form__actions">
           <button type="button" className="btn" onClick={() => void save(() => db.put('dishes', { ...dish, archived: true }))}>
@@ -501,36 +640,6 @@ function DishEditor({
       </form>
       <RemoveDish dish={dish} data={data} save={save} />
     </div>
-  )
-}
-
-/**
- * Состав блюда — только на чтение (Р-66): правка руками — отдельной задачей.
- * Поля нет — ничего; `[]` — «не готовится дома».
- */
-function DishIngredients({ dish }: { dish: Dish }) {
-  const list = dish.ingredients
-  if (list === undefined) return null
-  return (
-    <Fold
-      id="dishes:edit:ingredients"
-      title="Состав на порцию"
-      summary={list.length === 0 ? 'не готовится дома' : count(list.length, PRODUCT_FORMS)}
-      sub
-    >
-      {list.length === 0 ? (
-        <p className="muted">{NOT_AT_HOME}</p>
-      ) : (
-        <ul className="ingredients">
-          {list.map((ingredient, index) => (
-            <li key={index}>
-              {ingredientText(ingredient)}
-              <span className="muted ingredients__aisle">{aisleName(ingredient)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Fold>
   )
 }
 
