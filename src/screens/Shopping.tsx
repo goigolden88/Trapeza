@@ -9,6 +9,7 @@ import {
   DEFAULT_SHOPPING_DAYS,
   emptyText,
   fewText,
+  groupTotal,
   HOME_KEY,
   lineQuantity,
   missingText,
@@ -171,39 +172,46 @@ export function Shopping() {
         <p className="stub">Купить нечего: у съеденного за окно нет продуктов с составом — или все они «всегда дома».</p>
       ) : (
         <>
-          {list.groups.map((group) => (
-            <section key={group.aisle} className="block">
-              <h2 className="dish-group__title">{AISLE_NAMES[group.aisle]}</h2>
-              <ul className="plain">
-                {arrangeLines(group.lines, boughtSet).map((line) => {
-                  const done = boughtSet.has(line.key)
-                  const quantity = lineQuantity(line, days)
-                  return (
-                    <li key={line.key} className={done ? 'shop-item shop-item--done' : 'shop-item'}>
-                      <button
-                        type="button"
-                        className="check-btn"
-                        aria-pressed={done}
-                        aria-label={`Куплено: ${line.product}`}
-                        onClick={() => toggleBought(line.key)}
-                      >
-                        <span className="check-btn__box" aria-hidden="true">
-                          {done ? '✓' : ''}
+          {list.groups.map((group) => {
+            const total = groupTotal(group, days, boughtSet)
+            return (
+              <section key={group.aisle} className="block">
+                {/* Итог отдела (Р-68) — что ещё купить: из чисел строк, без купленного. */}
+                <h2 className="dish-group__title">
+                  {AISLE_NAMES[group.aisle]}
+                  {total !== null && <span className="shop__total"> — {total}</span>}
+                </h2>
+                <ul className="plain">
+                  {arrangeLines(group.lines, boughtSet).map((line) => {
+                    const done = boughtSet.has(line.key)
+                    const quantity = lineQuantity(line, days)
+                    return (
+                      <li key={line.key} className={done ? 'shop-item shop-item--done' : 'shop-item'}>
+                        <button
+                          type="button"
+                          className="check-btn"
+                          aria-pressed={done}
+                          aria-label={`Куплено: ${line.product}`}
+                          onClick={() => toggleBought(line.key)}
+                        >
+                          <span className="check-btn__box" aria-hidden="true">
+                            {done ? '✓' : ''}
+                          </span>
+                        </button>
+                        <span className="shop-item__text">
+                          {line.product}
+                          {quantity !== null && <span className="shop-item__qty"> {quantity}</span>}
                         </span>
-                      </button>
-                      <span className="shop-item__text">
-                        {line.product}
-                        {quantity !== null && <span className="shop-item__qty"> {quantity}</span>}
-                      </span>
-                      <button type="button" className="link-btn shop-item__home" onClick={() => setAtHome(line.home, true)}>
-                        всегда дома
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            </section>
-          ))}
+                        <button type="button" className="link-btn shop-item__home" onClick={() => setAtHome(line.home, true)}>
+                          всегда дома
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            )
+          })}
 
           <div className="row row--wrap">
             <button type="button" className="btn btn--primary" onClick={() => void share()}>

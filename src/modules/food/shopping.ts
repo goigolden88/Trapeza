@@ -257,19 +257,68 @@ export function arrangeLines(lines: readonly ShoppingLine[], bought: ReadonlySet
  * `BIG_FROM` — кг и л с одним знаком; шт — до целого. «600 г», «1,2 кг», «3 шт».
  */
 export function quantityText(perDay: number, unit: Unit, days: number): string {
-  const value = perDay * days
-  if (unit === 'pcs') return `${Math.ceil(value - EPS)} ${UNIT_NAMES[unit]}`
+  return amountText(roundAmount(perDay * days, unit), unit)
+}
+
+/** Шаг крупной единицы в мелкой: 100 г — одна десятая килограмма. */
+const BIG_STEP = BIG_FROM / 10 ** BIG_DIGITS
+
+/**
+ * Количество, каким его покажет текст, — числом в своей единице: г и мл —
+ * вверх до `ROUND_STEP`, от `BIG_FROM` — вверх до `BIG_STEP`; шт — до целого.
+ * 1 150 г → 1 200 («1,2 кг»).
+ */
+function roundAmount(value: number, unit: Unit): number {
+  if (unit === 'pcs') return Math.ceil(value - EPS)
   const rounded = Math.ceil(value / ROUND_STEP - EPS) * ROUND_STEP
+  if (BIG_UNIT_NAMES[unit] === undefined || rounded < BIG_FROM) return rounded
+  return Math.ceil(rounded / BIG_STEP - EPS) * BIG_STEP
+}
+
+/** Текст уже округлённого `roundAmount` количества: «600 г», «1,2 кг», «3 шт». */
+function amountText(amount: number, unit: Unit): string {
   const big = BIG_UNIT_NAMES[unit]
-  if (big === undefined || rounded < BIG_FROM) return `${rounded} ${UNIT_NAMES[unit]}`
-  const step = BIG_FROM / 10 ** BIG_DIGITS
-  return `${formatNumber(Math.ceil(rounded / step - EPS) / 10 ** BIG_DIGITS)} ${big}`
+  if (big === undefined || amount < BIG_FROM) return `${amount} ${UNIT_NAMES[unit]}`
+  return `${formatNumber(Math.round(amount / BIG_STEP) / 10 ** BIG_DIGITS)} ${big}`
 }
 
 /** Количество строки на период; «по вкусу» — null. */
 export function lineQuantity(line: ShoppingLine, days: number): string | null {
   if (line.perDay === undefined || line.unit === undefined) return null
   return quantityText(line.perDay, line.unit, days)
+}
+
+/**
+ * Количество строки на период числом в своей единице — как его показывает
+ * `lineQuantity`: строка «1,2 кг» — 1 200 г. «По вкусу» — null.
+ */
+export function lineAmount(line: ShoppingLine, days: number): number | null {
+  if (line.perDay === undefined || line.unit === undefined) return null
+  return roundAmount(line.perDay * days, line.unit)
+}
+
+/**
+ * Итог отдела: сколько ещё купить (Р-68). Сумма показанных строками
+ * количеств (`lineAmount`) по каждой единице отдельно, в порядке `UNITS`,
+ * через « · »; сумма пишется по правилам строки: «1,2 кг · 500 мл · 3 шт».
+ * Купленное и «по вкусу» не входят; складывать нечего — null.
+ */
+export function groupTotal(group: ShoppingGroup, days: number, bought: ReadonlySet<string>): string | null {
+  const sums = new Map<Unit, number>()
+  for (const line of group.lines) {
+    if (bought.has(line.key) || line.unit === undefined) continue
+    const amount = lineAmount(line, days)
+    if (amount === null) continue
+    sums.set(line.unit, (sums.get(line.unit) ?? 0) + amount)
+  }
+  const parts = UNITS.filter((unit) => sums.has(unit)).map((unit) => amountText(roundAmount(sums.get(unit) ?? 0, unit), unit))
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
+/** Заголовок отдела с итогом: «Овощи и фрукты — 470 г»; итога нет — название. */
+export function groupTitle(group: ShoppingGroup, days: number, bought: ReadonlySet<string>): string {
+  const total = groupTotal(group, days, bought)
+  return total === null ? AISLE_NAMES[group.aisle] : `${AISLE_NAMES[group.aisle]} — ${total}`
 }
 
 /** Чип периода: «3 дня», «Неделя», «2 недели». */
@@ -329,8 +378,9 @@ export function missingText(count: number): string {
 }
 
 /**
- * Текст «Поделиться»: «Покупки на неделю», отделы, строки «— Гречка 600 г».
- * Без купленного; «всегда дома» в `groups` уже нет. Пустой отдел не пишется.
+ * Текст «Поделиться»: «Покупки на неделю», отделы с итогом, как на экране
+ * («Бакалея — 600 г», `groupTitle`), строки «— Гречка 600 г». Без купленного;
+ * «всегда дома» в `groups` уже нет. Пустой отдел не пишется.
  */
 export function shoppingText(groups: readonly ShoppingGroup[], days: number, bought: ReadonlySet<string>): string {
   const parts = [`Покупки ${periodTitle(days)}`]
@@ -341,7 +391,7 @@ export function shoppingText(groups: readonly ShoppingGroup[], days: number, bou
       const quantity = lineQuantity(line, days)
       return quantity === null ? `— ${line.product}` : `— ${line.product} ${quantity}`
     })
-    parts.push([AISLE_NAMES[group.aisle], ...rows].join('\n'))
+    parts.push([groupTitle(group, days, bought), ...rows].join('\n'))
   }
   return parts.join('\n\n')
 }
