@@ -102,7 +102,7 @@ export function Today() {
   return (
     <>
       <header className="screen-head">
-        <div className="screen-head__row">
+        <div className="screen-head__row today-head">
           <h1>{isToday ? 'Сегодня' : 'День'}</h1>
           <div className="screen-head__tools">
             {/* Лента — не вкладка: её открывают найти день, а не каждый день (Р-33). */}
