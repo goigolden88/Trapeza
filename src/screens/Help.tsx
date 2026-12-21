@@ -18,6 +18,8 @@ import {
   WEEKDAY_WEEKS,
 } from '../modules/food/weekdays.ts'
 import { DEFAULT_WINDOW } from '../shared/notify.ts'
+import { ASK_SPANS } from '../shared/core/ask.ts'
+import { ASK_QUESTIONS } from './ask.ts'
 import { STALE_DAYS as BACKUP_DAYS } from '../shared/ui/backup.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { WARN_DAYS } from '../shared/ui/SyncSettings.tsx'
@@ -281,6 +283,26 @@ export function Help() {
           нельзя — копирует его.
         </p>
         <p>Список — оценка по прошлому, а не план: праздник или отпуск в окне его искажают.</p>
+      </Fold>
+
+      <Fold id="help:ai" title="Спросить ИИ" folded>
+        <p>
+          Значок с искрами в шапке «Сегодня», рядом с ⚙. Выбери вопрос — готовый («
+          {ASK_QUESTIONS.map((each) => each.label).join('», «')}») или «Свой вопрос» — и период:{' '}
+          {ASK_SPANS.map((each) => each.label).join(', ').toLocaleLowerCase('ru')}; последние дни до сегодня
+          включительно, а не календарный месяц. Вопрос, период, оговорка «чего приложение не знает» и записи
+          еды за период — одним текстом, тем же, что «Markdown для чтения» в «Настройках».
+        </p>
+        <p>
+          <b>«Скопировать»</b> кладёт текст в буфер — вставь его в беседу с ИИ. <b>«Поделиться файлом»</b>{' '}
+          отправляет его файлом .txt — в Claude, Telegram, бот; где поделиться нельзя — сохраняет файл.
+          «Показать текст» — всё, что уйдёт. Свой вопрос пустой — кнопки не нажимаются.
+        </p>
+        <p>
+          Само приложение никуда ничего не отправляет и ИИ не зовёт: текст уходит только твоей кнопкой. Ответ
+          ИИ в приложение не возвращается — он остаётся в беседе. Состава блюд в этом тексте нет: точный
+          список по составу считают «Покупки».
+        </p>
       </Fold>
 
       <Fold id="help:feed" title="Лента и поиск" folded>

@@ -49,6 +49,7 @@ import { useNow } from '../shared/ui/useNow.ts'
 import { syncDot } from '../shared/ui/syncDot.ts'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import { AskAiLink } from '../shared/screens/AskAi.tsx'
 import { useFirstRun } from '../shared/screens/useFirstRun.ts'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { config } from '../app/config.ts'
@@ -121,6 +122,8 @@ export function Today() {
             <Link className="gear" to="/help" aria-label="Справка">
               <span aria-hidden="true">?</span>
             </Link>
+            {/* Вопрос ИИ с записями — в шапке, а не в «Настройках»: там его не находят (Я-50 «FamilyCore»). */}
+            <AskAiLink />
             <Link className="gear" to="/settings" aria-label="Настройки">
               <span aria-hidden="true">⚙</span>
               {/* Синхронизация живёт в фоне: точка зовёт в «Настройки». */}

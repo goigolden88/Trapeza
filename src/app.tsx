@@ -5,6 +5,7 @@ import { db, sync } from './app/core.ts'
 import { watchMerges, watchSkips } from './modules/food/useFood.ts'
 import { CoreProvider } from './shared/ui/core.tsx'
 import { Layout, type Tab } from './shared/ui/Layout.tsx'
+import { Ask } from './screens/Ask.tsx'
 import { Dishes } from './screens/Dishes.tsx'
 import { Feed } from './screens/Feed.tsx'
 import { Help } from './screens/Help.tsx'
@@ -59,6 +60,8 @@ export function App() {
             <Route path="help" element={<Help />} />
             {/* Покупки: не вкладка — значок в шапке «Сегодня» (Р-40, Р-67). */}
             <Route path="shopping" element={<Shopping />} />
+            {/* «Спросить ИИ»: не вкладка — значок в шапке «Сегодня» (Я-50 «FamilyCore»). */}
+            <Route path="ai" element={<Ask />} />
             {/* Незнакомый адрес — на главный. Так и ярлык на экран, которого
                 ещё нет, открывает приложение, а не пустоту. */}
             <Route path="*" element={<Navigate to="/" replace />} />
