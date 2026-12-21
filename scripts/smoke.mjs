@@ -1461,6 +1461,7 @@ async function demoScenario() {
   )
 
   await shoppingScenario()
+  await askScenario()
 
   await go('/settings')
   await unfold('Демо-данные')
@@ -1834,33 +1835,50 @@ function constant(file, name) {
 }
 
 /**
- * «Покупки» (Р-67) на демо: тележка в шапке «Сегодня» — четыре значка
- * и заголовок в одну строку на 360×640; список по составу демо-блюд
+ * «Покупки» (Р-67) на демо: тележка в шапке «Сегодня» — пять значков
+ * по 40 пикселей; с заголовком в одну строку на 360 и 390 пикселях, на 320 —
+ * второй строкой под заголовком, без прокрутки вбок (Р-69); список по составу демо-блюд
  * с основанием, «не готовится дома» и «без состава», ссылка к блюду;
  * галочка и «всегда дома» — в тексте «Поделиться» их нет.
  */
 async function shoppingScenario() {
   await go('/')
+  // Пять значков шапки «Сегодня» (Р-67, Р-69; «Спросить ИИ» — Я-50 «FamilyCore»):
+  // по 40 в ширину и 44 в высоту; от 360 — с заголовком в одну строку, на 320 — второй строкой под ним.
+  for (const width of [320, 360, 390]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 640, deviceScaleFactor: 2, mobile: true })
+    await sleep(500)
+    const head = await run(`(() => {
+      const row = document.querySelector('.screen-head__row')
+      const title = row?.querySelector('h1')
+      const icons = row ? [...row.querySelectorAll('.screen-head__tools .gear')] : []
+      const box = (el) => el.getBoundingClientRect()
+      const middle = (el) => Math.round(box(el).top + box(el).height / 2)
+      const hit = (a, b) => box(a).left < box(b).right - 0.5 && box(b).left < box(a).right - 0.5 &&
+        box(a).top < box(b).bottom - 0.5 && box(b).top < box(a).bottom - 0.5
+      return {
+        icons: icons.length,
+        iconRows: new Set(icons.map(middle)).size,
+        withTitle: title && icons[0] ? middle(title) === middle(icons[0]) : null,
+        below: title && icons[0] ? box(icons[0]).top >= box(title).bottom - 0.5 : null,
+        small: icons.filter((el) => box(el).height < 44 || box(el).width < 40).length,
+        out: [title, ...icons].filter((el) => el && (box(el).left < 0 || box(el).right > innerWidth)).length,
+        overlap: icons.filter((el, at) => (at > 0 && hit(icons[at - 1], el)) || (title && hit(title, el))).length,
+        widths: [title, ...icons].filter(Boolean).map((el) => Math.round(box(el).width)),
+        sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }
+    })()`)
+    const placed = width >= 360 ? head?.withTitle === true : head?.below === true
+    check(
+      width >= 360
+        ? `на ${width}×640 в шапке «Сегодня» заголовок и пять значков в одну строку, не наезжают, значки не уже 40 и не ниже 44 — Р-67, Р-69`
+        : `на ${width}×640 в шапке «Сегодня» пять значков второй строкой под заголовком, без прокрутки вбок, не уже 40 и не ниже 44 — Р-69`,
+      head?.icons === 5 && head.iconRows === 1 && placed && head.small === 0 && head.out === 0 && head.overlap === 0 && head.sideways === 0,
+      JSON.stringify(head),
+    )
+  }
   await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: true })
-  await sleep(500)
-  const head = await run(`(() => {
-    const row = document.querySelector('.screen-head__row')
-    const icons = row ? [...row.querySelectorAll('.screen-head__tools .gear')] : []
-    const items = [row?.querySelector('h1'), ...icons].filter(Boolean)
-    const box = (el) => el.getBoundingClientRect()
-    return {
-      icons: icons.length,
-      rows: new Set(items.map((el) => Math.round(box(el).top + box(el).height / 2))).size,
-      small: icons.filter((el) => box(el).height < 44 || box(el).width < 44).length,
-      out: items.filter((el) => box(el).left < 0 || box(el).right > innerWidth).length,
-      sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    }
-  })()`)
-  check(
-    'на 360×640 в шапке «Сегодня» заголовок и четыре значка в одну строку, значки не меньше 44 — Р-67',
-    head?.icons === 4 && head.rows === 1 && head.small === 0 && head.out === 0 && head.sideways === 0,
-    JSON.stringify(head),
-  )
+  await sleep(300)
 
   await act(`document.querySelector('.screen-head__tools a[aria-label="Покупки"]')?.click()`)
   await waitFor(`document.querySelector('.shop-item') !== null`, 'строки списка на «Покупках»')
@@ -1964,6 +1982,34 @@ async function shoppingScenario() {
     'блюдо без состава — тап ведёт на «Блюда» с поиском, блюдо найдено',
     dishName !== '' && String(dishHash).startsWith('#/dishes?q=') && has(found, 'Найдено') && has(found, dishName),
     `${dishName}; ${dishHash}; ${line(found, 'Найдено')}`,
+  )
+}
+
+/**
+ * «Спросить ИИ» (Я-50 «FamilyCore») на демо: значок с искрами в шапке
+ * «Сегодня» ведёт на `#/ai`; два вопроса «Трапезы» и «Свой вопрос», чипы
+ * периода; «Собираю записи…» сменяется размером текста, «Скопировать» активна.
+ */
+async function askScenario() {
+  await go('/')
+  await waitFor(TODAY_READY, 'приёмы на «Сегодня» в демо')
+  await act(`document.querySelector('.screen-head__tools a[aria-label="Спросить ИИ"]')?.click()`)
+  await waitFor(`location.hash === '#/ai'`, 'экран «Спросить ИИ»')
+  await waitFor(`/знак/.test(document.querySelector('#root')?.textContent ?? '')`, 'размер текста на «Спросить ИИ»')
+  const ask = await screen()
+  const chips = await run(`[...document.querySelectorAll('.chips[aria-label] .chip')].map((el) => [el.closest('.chips').getAttribute('aria-label'), el.textContent.trim()])`)
+  const copy = await act(`return byText('button', 'Скопировать')?.disabled ?? null`)
+  const questions = chips?.filter(([group]) => group === 'Вопрос').map(([, label]) => label) ?? []
+  const spans = chips?.filter(([group]) => group === 'Период').map(([, label]) => label) ?? []
+  check(
+    'демо: значок «Спросить ИИ» ведёт на #/ai — вопросы «Трапезы», чипы периода, размер текста, «Скопировать» активна — Я-50 «FamilyCore»',
+    JSON.stringify(questions) === JSON.stringify(['Покупки на неделю', 'Разбор питания', 'Свой вопрос']) &&
+      JSON.stringify(spans) === JSON.stringify(['7 дней', 'Месяц', 'Квартал']) &&
+      !chips?.some(([group]) => group === 'Разделы') &&
+      !has(ask, 'Собираю записи') &&
+      /знак/.test(ask) &&
+      copy === false,
+    `${JSON.stringify(questions)}; ${JSON.stringify(spans)}; ${line(ask, 'знак')}; «Скопировать» неактивна: ${copy}`,
   )
 }
 

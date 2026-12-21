@@ -110,6 +110,18 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Шапка «Сегодня» — пять значков (Р-69): по 40 пикселей в ширину, 44 в высоту.
+   От 360 пикселей значки с заголовком в одну строку; уже — значки второй
+   строкой под заголовком, а не прокруткой вбок. */
+.today-head {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.today-head .gear {
+  min-width: 40px;
+}
+
 /* Подзаголовок внутри блока: «Установка» в приветствии и настройках. */
 .unit__name {
   margin: 0 0 6px;
@@ -256,25 +268,6 @@
   font-weight: 600;
   color: inherit;
   text-align: left;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-
-.chip {
-  padding: 7px 12px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
@@ -512,13 +505,6 @@
   min-height: 44px;
   font-weight: 400;
   overflow-wrap: anywhere;
-}
-
-/* Выбранное — заливкой, а не галочкой: галочка требует прицеливания. */
-.chip--on {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
 }
 
 /* «Сегодня» и «вчера» у поля даты: в строке с полем высотой 44 пикселя
@@ -1016,13 +1002,6 @@ span.plan-item__text {
 }
 
 /* ─── Покупки (Р-67) ─────────────────────────────────────────────────────── */
-
-/* Значок «Покупки» в шапке «Сегодня» — рисунок в цвет соседних глифов,
-   размером с букву: тянется за размером шрифта `.gear`. */
-.gear__icon {
-  width: 1em;
-  height: 1em;
-}
 
 .shop__few {
   font-weight: 600;
