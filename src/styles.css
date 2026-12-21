@@ -260,25 +260,6 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-
-.chip {
-  padding: 7px 12px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
 /* Стрелки порядка: квадрат 44 пикселя — палец не промахивается. */
 .icon-btn {
   flex: none;
@@ -512,13 +493,6 @@
   min-height: 44px;
   font-weight: 400;
   overflow-wrap: anywhere;
-}
-
-/* Выбранное — заливкой, а не галочкой: галочка требует прицеливания. */
-.chip--on {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
 }
 
 /* «Сегодня» и «вчера» у поля даты: в строке с полем высотой 44 пикселя
@@ -1016,13 +990,6 @@ span.plan-item__text {
 }
 
 /* ─── Покупки (Р-67) ─────────────────────────────────────────────────────── */
-
-/* Значок «Покупки» в шапке «Сегодня» — рисунок в цвет соседних глифов,
-   размером с букву: тянется за размером шрифта `.gear`. */
-.gear__icon {
-  width: 1em;
-  height: 1em;
-}
 
 .shop__few {
   font-weight: 600;
