@@ -325,9 +325,9 @@ const MEASURE = `(() => {
   return found
 })()`
 
-/** Нарушения, которых нет в `KNOWN`, и известные — раздельно. */
-const fresh = []
-const known = []
+/** Нарушения, которых нет в `KNOWN`, и известные: строка → сколько таких же элементов на экране. */
+const fresh = new Map()
+const known = new Map()
 const seenKnown = new Set()
 
 async function measure(screen, view, width) {
@@ -335,7 +335,8 @@ async function measure(screen, view, width) {
     const row = `${screen}, ${view}, ${width} px: ${each.what} на ${each.by} px — ${each.element}`
     const entry = KNOWN.find((one) => one.screen === screen && one.width === width && one.element === each.element)
     if (entry) seenKnown.add(entry)
-    ;(entry ? known : fresh).push(row)
+    const list = entry ? known : fresh
+    list.set(row, (list.get(row) ?? 0) + 1)
   }
 }
 
@@ -532,15 +533,16 @@ const gone = KNOWN.filter((entry) => screens.some((screen) => screen.name === en
 const print = (title, rows) => {
   if (rows.length > 0) console.log(`\n${title}\n${rows.map((row) => `  ${row}`).join('\n')}`)
 }
-print('Известные нарушения (KNOWN):', known)
+const counted = (list) => [...list].map(([row, times]) => (times > 1 ? `${row} — таких ${times}` : row))
+print('Известные нарушения (KNOWN):', counted(known))
 // Не встретилось — не ошибка: на другом компьютере другой шрифт, и надпись может поместиться.
-print('Есть в KNOWN, но не встретились — если починены, уберите:',gone.map((each) => `${each.screen}, ${each.width} px — ${each.element}`))
-print('Новые нарушения вёрстки:', fresh)
+print('Есть в KNOWN, но не встретились — если починены, уберите:', gone.map((each) => `${each.screen}, ${each.width} px — ${each.element}`))
+print('Новые нарушения вёрстки:', counted(fresh))
 print('Ошибки:', problems)
 
-const bad = fresh.length > 0 || problems.length > 0
+const bad = fresh.size > 0 || problems.length > 0
 console.log(
   `\n${bad ? 'Не прошло' : 'Готово'}: экранов ${screens.length}, снимков ${taken} в shots/, ` +
-    `нарушений новых ${fresh.length}, известных ${known.length}, ошибок ${problems.length}`,
+    `нарушений новых ${fresh.size}, известных ${known.size}, ошибок ${problems.length}`,
 )
 process.exit(bad ? 1 : 0)
