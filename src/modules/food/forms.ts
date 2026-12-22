@@ -13,6 +13,7 @@ import { timeOf } from './import.ts'
 import { DEFAULT_AISLE, PRODUCT_FORMS, UNIT_LIST } from './ingredients.ts'
 import { portions as portionsText } from './labels.ts'
 import { cleanName, nameProblem, type NameProblem } from './names.ts'
+import { placeOf } from './places.ts'
 import { RATING_MAX, ratingOf } from './rating.ts'
 import { cleanRecipe } from './recipe.ts'
 
@@ -219,6 +220,8 @@ export type IntakeInput = {
   at: string
   note: string
   rating: number | undefined
+  /** где ели (Р-70); '' — места нет */
+  place: string
 }
 
 function numberText(value: number | undefined): string {
@@ -234,6 +237,8 @@ export function intakeInput(record: Intake): IntakeInput {
     note: record.note ?? '',
     // Кривая оценка в форму не идёт: «Сохранить» её снимет.
     rating: ratingOf(record),
+    // Кривое место — тоже: поле откроется пустым.
+    place: placeOf(record) ?? '',
   }
 }
 
@@ -274,7 +279,7 @@ export function readIntake(
   if (twin) return { problem: 'В этом приёме это блюдо уже записано — поправьте порции там' }
 
   const next: Intake = { ...record, meal: input.meal }
-  const set = <K extends 'portions' | 'grams' | 'at' | 'note' | 'rating'>(key: K, value: Intake[K] | undefined) => {
+  const set = <K extends 'portions' | 'grams' | 'at' | 'note' | 'rating' | 'place'>(key: K, value: Intake[K] | undefined) => {
     if (value === undefined) delete next[key]
     else next[key] = value
   }
@@ -283,6 +288,7 @@ export function readIntake(
   set('at', at)
   set('note', input.note.trim() || undefined)
   set('rating', input.rating)
+  set('place', cleanName(input.place) || undefined)
   return { record: next }
 }
 

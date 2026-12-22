@@ -57,6 +57,7 @@ import {
 } from '../modules/food/templates.ts'
 import { useFood, writePlan, type Food } from '../modules/food/useFood.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { Cafe } from './Cafe.tsx'
 
 type Data = Food['data']
 
@@ -72,22 +73,23 @@ function count(n: number, forms: [string, string, string]): string {
 }
 
 /** Вкладка «Блюд» (Р-64): `?v=` в адресе; без параметра — блюда. */
-type View = 'dishes' | 'templates' | 'categories'
+type View = 'dishes' | 'templates' | 'categories' | 'cafe'
 
 const VIEWS: readonly { view: View; label: string }[] = [
   { view: 'dishes', label: 'Блюда' },
   { view: 'templates', label: 'Шаблоны' },
   { view: 'categories', label: 'Категории' },
+  { view: 'cafe', label: 'Кафе' },
 ]
 
 function viewOf(param: string | null): View {
-  return param === 'templates' || param === 'categories' ? param : 'dishes'
+  return VIEWS.find((each) => each.view === param)?.view ?? 'dishes'
 }
 
-/** Переключатель «Блюда · Шаблоны · Категории» — тем же видом, что «Неделя / Месяц» (Р-61, Р-64). */
+/** Переключатель «Блюда · Шаблоны · Категории · Кафе» — тем же видом, что «Неделя / Месяц» (Р-61, Р-64, Р-70). */
 function ViewToggle({ view, onChange }: { view: View; onChange: (view: View) => void }) {
   return (
-    <div className="chips" role="group" aria-label="Блюда, шаблоны или категории">
+    <div className="chips dish-views" role="group" aria-label="Блюда, шаблоны, категории или кафе">
       {VIEWS.map((each) => (
         <button
           key={each.view}
@@ -106,9 +108,10 @@ function ViewToggle({ view, onChange }: { view: View; onChange: (view: View) => 
 /**
  * Экран «Блюда»: справочник блюд и категорий (Р-02, Р-12).
  *
- * Три вкладки (Р-64): «Блюда» — справочник читается как оглавление, когда
- * в нём одно — блюда; шаблоны и правка категорий нужны редко и стоят на
- * своих вкладках. Вкладка — `?v=` в адресе: «Назад» и обновление её держат.
+ * Четыре вкладки (Р-64, Р-70): «Блюда» — справочник читается как оглавление,
+ * когда в нём одно — блюда; шаблоны и правка категорий нужны редко и стоят на
+ * своих вкладках; «Кафе» — места и что в них брать, `Cafe.tsx`. Вкладка —
+ * `?v=` в адресе: «Назад» и обновление её держат.
  *
  * Блюда — по категориям, свёрнутыми блоками, категории — под заголовками
  * своих групп (Р-15). Заголовок группы не сворачивается: иначе до блюда два
@@ -171,6 +174,8 @@ export function Dishes() {
           <ArchivedCategories data={data} save={save} />
         </>
       )}
+
+      {food.status === 'ready' && view === 'cafe' && <Cafe intake={data.intake} dishes={data.dishes} />}
 
       {food.status === 'ready' && view === 'dishes' && (
         <>

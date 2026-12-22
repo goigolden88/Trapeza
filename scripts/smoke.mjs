@@ -289,6 +289,41 @@ async function tapChip(name) {
   await act(`${find}?.click()`)
 }
 
+/** Одно измерение на телефонах разной ширины; потом — окно как было. */
+async function atWidths(widths, expression) {
+  const found = []
+  for (const width of widths) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 640, deviceScaleFactor: 2, mobile: true })
+    await sleep(500)
+    found.push({ width, seen: await run(expression) })
+  }
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(500)
+  return found
+}
+
+/**
+ * Выражение: помещаются ли видимые элементы — чьи надписи вылезли (`cut`),
+ * кто за краем окна (`outside`), какие кнопки ниже 44 пикселей (`small`),
+ * сколько страница листается вбок (`sideways`).
+ */
+const fitOf = (selector) => `(() => {
+  const list = [...document.querySelectorAll(${JSON.stringify(selector)})].filter((el) => el.offsetParent !== null)
+  const names = (each) => each.map((el) => el.textContent.trim())
+  const box = (el) => el.getBoundingClientRect()
+  return {
+    count: list.length,
+    cut: names(list.filter((el) => el.scrollWidth > el.clientWidth)),
+    outside: names(list.filter((el) => box(el).left < 0 || box(el).right > innerWidth)),
+    small: names(list.filter((el) => el.tagName === 'BUTTON' && box(el).height < 44)),
+    sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }
+})()`
+
+/** Измеренное `fitOf` — без нарушений, и было что мерить. */
+const fits = (seen) =>
+  seen?.count > 0 && seen.cut.length === 0 && seen.outside.length === 0 && seen.small.length === 0 && seen.sideways === 0
+
 /** Сколько ждать появления проверяемого, мс. Дольше — это уже поломка, а не медленный сервер. */
 const WAIT_MS = 20000
 
@@ -909,33 +944,47 @@ async function scenario() {
     has(dishesScreen, '2 блюда · 2 категории') && has(dishesScreen, 'Напитки') && has(dishesScreen, 'Без категории'),
     dishesScreen.replace(/\s+/g, ' ').slice(0, 160),
   )
-  // ─ Р-64: переключатель «Блюда · Шаблоны · Категории», выбраны «Блюда».
+  // ─ Р-64, Р-70: переключатель «Блюда · Шаблоны · Категории · Кафе», выбраны «Блюда».
   const toggle = await run(
     `[...document.querySelectorAll('.screen-head .chip')].map((el) => [el.textContent.trim(), el.getAttribute('aria-pressed')])`,
   )
   check(
-    '«Блюда»: переключатель из трёх, выбраны «Блюда» — Р-64',
-    JSON.stringify(toggle) === JSON.stringify([['Блюда', 'true'], ['Шаблоны', 'false'], ['Категории', 'false']]),
+    '«Блюда»: переключатель из четырёх, выбраны «Блюда» — Р-64, Р-70',
+    JSON.stringify(toggle) ===
+      JSON.stringify([['Блюда', 'true'], ['Шаблоны', 'false'], ['Категории', 'false'], ['Кафе', 'false']]),
     JSON.stringify(toggle),
   )
-  // На телефоне 360×640 переключатель — в одну строку, надписи целиком, вбок не листается.
-  await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: true })
-  await sleep(500)
-  const narrow = await run(`(() => {
+  // Надписи переключателя целиком, вбок не листается ни на какой ширине;
+  // с 360 пикселей — в одну строку, на 320 — не больше двух.
+  const toggleFits = await atWidths([320, 360, 390], `(() => {
     const chips = [...document.querySelectorAll('.screen-head .chip')]
     return {
       rows: new Set(chips.map((el) => el.getBoundingClientRect().top)).size,
-      cut: chips.filter((el) => el.scrollWidth > el.clientWidth || el.getBoundingClientRect().right > innerWidth).map((el) => el.textContent.trim()),
-      sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ...(${fitOf('.screen-head .chip')}),
     }
   })()`)
-  await send('Emulation.clearDeviceMetricsOverride')
-  await sleep(500)
   check(
-    'на 360×640 переключатель «Блюд» в одну строку, ничего не обрезано — Р-64',
-    narrow?.rows === 1 && narrow.cut.length === 0 && narrow.sideways === 0,
-    JSON.stringify(narrow),
+    'переключатель «Блюд»: с 360 пикселей в одну строку, на 320 — не больше двух; надписи целиком, без прокрутки вбок — Р-64, Р-70',
+    toggleFits.every(({ width, seen }) => seen?.rows >= 1 && seen.rows <= (width >= 360 ? 1 : 2) && fits(seen)),
+    JSON.stringify(toggleFits),
   )
+  // Пустое «Кафе»: мест ещё нет ни у одной записи.
+  await act(`[...document.querySelectorAll('.screen-head .chip')].find((el) => el.textContent.trim() === 'Кафе')?.click()`)
+  await sleep(500)
+  const cafeEmpty = await run(`({
+    hash: location.hash,
+    text: document.querySelector('.stub')?.textContent ?? '',
+    link: document.querySelector('.stub a')?.getAttribute('href') ?? '',
+  })`)
+  check(
+    'пустое «Кафе»: откуда берутся места, ссылка на «Сегодня», старые заметки не попадают — Р-70',
+    cafeEmpty?.hash === '#/dishes?v=cafe' &&
+      has(cafeEmpty.text, 'Здесь появятся места из поля «Где»') &&
+      has(cafeEmpty.text, 'Старые заметки «в кафе» сюда не попадают') &&
+      cafeEmpty.link === '#/',
+    JSON.stringify(cafeEmpty),
+  )
+  await go('/dishes')
   await unfold('Новое блюдо')
   await act(`
     set(document.querySelector('[name="dish-name"]'), 'Щи')
@@ -1379,6 +1428,7 @@ async function scenario() {
   await skipScenario()
   await clearScenario()
   await removeScenario()
+  await placeScenario()
   await demoScenario()
 }
 
@@ -1458,6 +1508,21 @@ async function demoScenario() {
     'демо: в «Блюдах» категории и блюда',
     ['Каши', 'Супы', 'Сладости', 'Напитки'].every((name) => has(dishes, name)) && has(dishes, 'Демо: данные выдуманные'),
     line(dishes, 'Каши'),
+  )
+
+  await go('/dishes?v=cafe')
+  await unfoldAll()
+  const demoCafe = await run(`({
+    places: [...document.querySelectorAll('.cafe .fold__btn')].map((el) => el.textContent.trim()),
+    verdicts: [...new Set([...document.querySelectorAll('.cafe__verdict')].map((el) => el.textContent.trim()))].sort(),
+    unrated: [...document.querySelectorAll('.cafe__basis')].some((el) => el.textContent.startsWith('без оценки')),
+  })`)
+  check(
+    'демо: на «Кафе» два места, видны «брать», «не брать» и блюдо без оценки — Р-70',
+    demoCafe?.places.length === 2 &&
+      JSON.stringify(demoCafe.verdicts) === JSON.stringify(['брать', 'не брать']) &&
+      demoCafe.unrated === true,
+    JSON.stringify(demoCafe),
   )
 
   await shoppingScenario()
@@ -1825,6 +1890,126 @@ async function removeScenario() {
   await act(`window.confirm = () => true`)
   await clickInMeal('Обед', 'Очистить')
   await sleep(1200)
+}
+
+/** Кнопки прежних мест под полем «Где» открытой правки. */
+const placeHints = () => run(`[...document.querySelectorAll('.place-hints .chip')].map((el) => el.textContent.trim())`)
+
+/** Открывает правку записи блюда на показанном дне. */
+async function editRecord(name) {
+  await act(`document.querySelector('[aria-label=${JSON.stringify(`Поправить: ${name}`)}]')?.click()`)
+  await sleep(400)
+}
+
+/** Звёзды, если названы, и «Сохранить» в открытой правке записи. */
+async function rateAndSave(stars) {
+  if (stars) await act(`document.querySelector('.stars [aria-label="${stars} из 5"]')?.click()`)
+  await sleep(200)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(800)
+}
+
+/**
+ * Место записи и «Кафе» (Р-70). На 16–18 марта, где других записей нет:
+ * что записано здесь, здесь же и стирается. Два обеда — в месте с длинным
+ * названием: дней у него больше, и первым в подсказках ужина его обходит
+ * только место того же приёма.
+ */
+async function placeScenario() {
+  const far = 'Столовая при старом заводе железобетонных изделий на Краснопролетарской'
+  const near = 'Кофейня у дома'
+  const setPlace = (text) => act(`set(document.querySelector('[name="intake-place"]'), ${JSON.stringify(text)})`)
+
+  for (const day of ['2026-03-16', '2026-03-17']) {
+    await go(`/?day=${day}`)
+    await openMeal('Обед')
+    await tapChip('Щи')
+    await sleep(800)
+    await editRecord('Щи')
+    await setPlace(far)
+    await rateAndSave()
+  }
+
+  await go('/?day=2026-03-18')
+  await openMeal('Ужин')
+  await tapChip('Щи')
+  await sleep(700)
+  await tapChip('Компот')
+  await sleep(700)
+  await editRecord('Щи')
+  const before = await placeHints()
+  await setPlace(`  ${near.replace(' ', '  ')} `)
+  await sleep(200)
+  await rateAndSave(2)
+  const written = await run(`document.querySelector('[aria-label="Поправить: Щи"]')?.textContent.trim() ?? ''`)
+
+  await editRecord('Компот')
+  const offered = await placeHints()
+  const hintsFit = await atWidths([320, 360], fitOf('.place-hints .chip'))
+  await setPlace('ЗАВОД')
+  await sleep(200)
+  const filtered = await placeHints()
+  await setPlace('')
+  await sleep(200)
+  await act(`document.querySelector('.place-hints .chip')?.click()`)
+  await sleep(200)
+  const put = await run(`document.querySelector('[name="intake-place"]')?.value ?? ''`)
+  await rateAndSave(4)
+  const second = await run(`document.querySelector('[aria-label="Поправить: Компот"]')?.textContent.trim() ?? ''`)
+  check(
+    'место в правке записи: в строке — после оценки; вторая запись приёма предлагает его первым, тап ставит, набранное отбирает — Р-70',
+    JSON.stringify(before) === JSON.stringify([far]) &&
+      written.endsWith(`· ★2 · ${near}`) &&
+      JSON.stringify(offered) === JSON.stringify([near, far]) &&
+      JSON.stringify(filtered) === JSON.stringify([far]) &&
+      put === near &&
+      second.endsWith(`· ★4 · ${near}`),
+    `до ${JSON.stringify(before)}; «${written}»; предложено ${JSON.stringify(offered)}; по «ЗАВОД» ${JSON.stringify(filtered)}; поставлено «${put}»; «${second}»`,
+  )
+  check(
+    'подсказки мест на 320 и 360: длинное название переносится, касания от 44, без прокрутки вбок — Р-70',
+    hintsFit.every(({ seen }) => fits(seen)),
+    JSON.stringify(hintsFit),
+  )
+
+  await go('/dishes?v=cafe')
+  const heads = await run(`[...document.querySelectorAll('.cafe .fold__head')].map((el) => [
+    el.querySelector('.fold__btn').textContent.trim(),
+    el.querySelector('.fold__summary')?.textContent.trim(),
+    el.querySelector('.fold__btn').getAttribute('aria-expanded'),
+  ])`)
+  await unfold(near)
+  await unfold(far)
+  const rows = await run(`[...document.querySelectorAll('.cafe__dish')].map((el) =>
+    ['name', 'verdict', 'basis'].map((part) => el.querySelector('.cafe__' + part)?.textContent.trim() ?? ''))`)
+  const cafeFit = await atWidths([320, 360, 768], fitOf('.cafe .fold__btn, .cafe .fold__summary, .cafe__dish, .cafe__dish > *'))
+  await reload(`document.querySelector('.cafe') !== null`, 'вкладка «Кафе» после обновления')
+  const kept = await run(`document.querySelector('.screen-head .chip[aria-pressed="true"]')?.textContent.trim() ?? ''`)
+  check(
+    '«Кафе»: место → блюда со средней этого места и основанием, «брать» и «не брать», без оценки — так и сказано; обновление держит вкладку — Р-70',
+    JSON.stringify(heads) === JSON.stringify([[far, '· 2 записи', 'false'], [near, '· 2 записи', 'false']]) &&
+      JSON.stringify(rows) ===
+        JSON.stringify([
+          ['Щи', '', 'без оценки · 2 записи'],
+          ['Компот', 'брать', '★ 4,0 — по 1 записи из 1'],
+          ['Щи', 'не брать', '★ 2,0 — по 1 записи из 1'],
+        ]) &&
+      kept === 'Кафе',
+    `${JSON.stringify(heads)}; ${JSON.stringify(rows)}; после обновления «${kept}»`,
+  )
+  check(
+    '«Кафе» на 320, 360 и 768: длинное название места переносится, без прокрутки вбок — Р-70',
+    cafeFit.every(({ seen }) => fits(seen)),
+    JSON.stringify(cafeFit),
+  )
+
+  // Дни снова пусты, мест нет.
+  for (const [day, meal] of [['2026-03-16', 'Обед'], ['2026-03-17', 'Обед'], ['2026-03-18', 'Ужин']]) {
+    await go(`/?day=${day}`)
+    await act(`window.confirm = () => true`)
+    await clickInMeal(meal, 'Очистить')
+    await sleep(1000)
+  }
 }
 
 /** Значение числовой константы из исходника: справка обязана сказать ровно его. */
@@ -2970,7 +3155,7 @@ async function dataScenario(file) {
   check('копия загрузилась через «Восстановить из копии»', loaded !== null, loaded?.[0] ?? restored.slice(0, 160))
 
   // Маршруты прибавляются вместе с экранами, по этапам.
-  const routes = ['/', '/dishes', '/dishes?v=templates', '/dishes?v=categories', '/settings', '/week', '/week?w=2026-03-09', '/?day=2026-03-10', '/feed', '/help', '/shopping']
+  const routes = ['/', '/dishes', '/dishes?v=templates', '/dishes?v=categories', '/dishes?v=cafe', '/settings', '/week', '/week?w=2026-03-09', '/?day=2026-03-10', '/feed', '/help', '/shopping']
 
   for (const route of routes) {
     await go(route)

@@ -14,6 +14,7 @@ import { config } from '../app/config.ts'
 import { planSize, reconcilePlan } from '../modules/food/catalog.ts'
 import { nameId } from '../modules/food/names.ts'
 import { checkWeek, indexDays, NORM_MIN_WEEKS, normHistory } from '../modules/food/norms.ts'
+import { placeDishes, placesOf, placeVerdict, SKIP, TAKE } from '../modules/food/places.ts'
 import { SHOPPING_MIN_DAYS, shoppingList } from '../modules/food/shopping.ts'
 import { activeSkips, liftedSkips, MAIN_MEALS } from '../modules/food/skips.ts'
 import { DEMO_DAYS, demo } from './demo.ts'
@@ -105,6 +106,19 @@ describe.each(DAYS)('демо от %s', (day) => {
     expect(list.groups.length).toBeGreaterThan(1)
     expect(list.notAtHome).toBe(1)
     expect(list.missing.length).toBeGreaterThan(0)
+  })
+
+  it('«Кафе»: два места, видны «брать», «не брать» и блюдо без оценки — Р-70', () => {
+    const places = placesOf(data.intake)
+    expect(places).toHaveLength(2)
+    for (const place of places) {
+      const dishes = placeDishes(place, data.dishes)
+      const verdicts = dishes.map(placeVerdict)
+      expect(verdicts).toContain(TAKE)
+      expect(verdicts).toContain(SKIP)
+      expect(dishes.some((dish) => dish.rating === undefined)).toBe(true)
+    }
+    expect(data.intake.some((record) => record.note === 'в кафе')).toBe(false)
   })
 
   it('«Месяц» дня входа или прошлый — с несколькими полными неделями', () => {

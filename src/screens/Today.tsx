@@ -10,9 +10,10 @@ import { amountText, intakeInput, readIntake, stepPortions, type IntakeInput } f
 import { kcalText } from '../modules/food/kcal.ts'
 import { FORMS, formatNumber, MEAL_NAMES, MEALS, normCheckText, portions, touchText } from '../modules/food/labels.ts'
 import { currentMeal, DEFAULT_MEAL_HOURS, MEAL_HOURS_KEY, readMealHours, startedMeals, type MealHours } from '../modules/food/meals.ts'
-import { normName } from '../modules/food/names.ts'
+import { normName, sameName } from '../modules/food/names.ts'
 import { activeNorms, checkWeek, indexDays, touchedNorms } from '../modules/food/norms.ts'
 import { frequentDishes, newDishOffer, pickSections, searchSections, sectionsSize } from '../modules/food/picker.ts'
+import { placeHints, placesOf, placeText, type Place } from '../modules/food/places.ts'
 import { RATING_STARS, ratingText, STAR_OFF, STAR_ON, tapStar } from '../modules/food/rating.ts'
 import { previousMeal, repeatItems } from '../modules/food/repeat.ts'
 import { summarize, type CategoryLine } from '../modules/food/summary.ts'
@@ -74,7 +75,8 @@ function describe(error: unknown): string {
  *
  * Запись — один тап по блюду (CLAUDE.md, «Правила интерфейса»): у сегодняшнего
  * дня список блюд текущего приёма открыт сам, приём — по часам устройства.
- * Порции, граммы, время и заметка — правкой записи, по желанию (Р-14, Р-18).
+ * Порции, граммы, время, оценка, место и заметка — правкой записи, по желанию
+ * (Р-14, Р-18, Р-65, Р-70).
  *
  * Прошлый день — тот же экран с `?day=ГГГГ-ММ-ДД`, как «Время» в «Делу Время»
  * (их Р-25, Р-27): день в адресе переживает перезагрузку, без параметра —
@@ -222,6 +224,8 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
   const dayRecords = Object.values(meals).flat()
   const live = activeDishes(data.dishes)
   const mains = readMainMeals(data.meals)
+  // Места — по всей истории, а не по дню: подсказки под полем «Где» (Р-70).
+  const places = placesOf(data.intake)
   // «Не было» — у основного приёма, на сегодня — у начавшегося (Р-59).
   const started = startedMeals(current)
 
@@ -276,6 +280,7 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
           intake={data.intake}
           norms={data.norms}
           skips={data.skips}
+          places={places}
           skippable={mains.includes(meal) && started.includes(meal)}
           save={save}
           onNote={setNote}
@@ -305,6 +310,7 @@ function MealBlock({
   intake,
   norms,
   skips,
+  places,
   skippable,
   save,
   onNote,
@@ -323,6 +329,8 @@ function MealBlock({
   intake: Intake[]
   norms: Norm[]
   skips: Skip[]
+  /** Места всей истории — в строке записи и подсказками в правке (Р-70). */
+  places: readonly Place[]
   /** Можно ли отметить «Не было»: основной приём, на сегодня — начавшийся (Р-59). */
   skippable: boolean
   save: Save
@@ -359,6 +367,7 @@ function MealBlock({
                 record={record}
                 dish={dishes.get(record.dishId)}
                 dayRecords={dayRecords}
+                places={places}
                 save={save}
                 onDone={() => setEditing(null)}
               />
@@ -367,6 +376,7 @@ function MealBlock({
                 key={record.id}
                 record={record}
                 dish={dishes.get(record.dishId)}
+                places={places}
                 onEdit={() => setEditing(record.id)}
               />
             ),
@@ -402,9 +412,20 @@ function MealBlock({
   )
 }
 
-function RecordRow({ record, dish, onEdit }: { record: Intake; dish: Dish | undefined; onEdit: () => void }) {
+function RecordRow({
+  record,
+  dish,
+  places,
+  onEdit,
+}: {
+  record: Intake
+  dish: Dish | undefined
+  places: readonly Place[]
+  onEdit: () => void
+}) {
   const amount = amountText(record)
   const rating = ratingText(record)
+  const place = placeText(record, places)
   return (
     <li className="tblock">
       <button type="button" className="plain-btn tblock__main" aria-label={`Поправить: ${dish?.name ?? 'блюдо'}`} onClick={onEdit}>
@@ -412,28 +433,38 @@ function RecordRow({ record, dish, onEdit }: { record: Intake; dish: Dish | unde
         {amount && <span className="muted"> · {amount}</span>}
         {record.at && <span className="muted"> · {record.at}</span>}
         {rating && <span className="muted"> · {rating}</span>}
+        {place && <span className="muted"> · {place}</span>}
         {record.note && <span className="tblock__note muted"> {record.note}</span>}
       </button>
     </li>
   )
 }
 
-/** Правка записи: приём, порции шагом ½ или граммы, время, оценка и заметка — всё по желанию (Р-14, Р-18, Р-65). */
+/**
+ * Правка записи: приём, порции шагом ½ или граммы, время, оценка, место
+ * и заметка — всё по желанию (Р-14, Р-18, Р-65, Р-70).
+ */
 function RecordEditor({
   record,
   dish,
   dayRecords,
+  places,
   save,
   onDone,
 }: {
   record: Intake
   dish: Dish | undefined
   dayRecords: Intake[]
+  places: readonly Place[]
   save: Save
   onDone: () => void
 }) {
   const [input, setInput] = useState<IntakeInput>(() => intakeInput(record))
   const [problem, setProblem] = useState('')
+  // Набранное в «Где» — отбор подсказок. Место, что уже стояло в записи или
+  // поставлено тапом, отбором не считается: сменить его — тоже один тап.
+  const [typedPlace, setTypedPlace] = useState('')
+  const hints = placeHints(places, { id: record.id, date: record.date, meal: input.meal }, typedPlace)
 
   async function submit() {
     const read = readIntake(input, record, dayRecords)
@@ -533,12 +564,46 @@ function RecordEditor({
             ))}
           </div>
         </div>
+        {/* Место этого раза (Р-70): вписать или поставить прежнее тапом. */}
+        <label className="field">
+          <span>Где — по желанию</span>
+          <input
+            name="intake-place"
+            autoComplete="off"
+            value={input.place}
+            onChange={(event) => {
+              setTypedPlace(event.target.value)
+              setInput({ ...input, place: event.target.value })
+            }}
+          />
+        </label>
+        {hints.length > 0 && (
+          <div className="chips place-hints" role="group" aria-label="Прежние места">
+            {hints.map((name) => {
+              const chosen = sameName(name, input.place)
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  className={chosen ? 'chip chip--on' : 'chip'}
+                  aria-pressed={chosen}
+                  onClick={() => {
+                    setTypedPlace('')
+                    setInput({ ...input, place: name })
+                  }}
+                >
+                  {name}
+                </button>
+              )
+            })}
+          </div>
+        )}
         <label className="field">
           <span>Заметка</span>
           <input
             name="intake-note"
             value={input.note}
-            placeholder="в кафе, изжога"
+            placeholder="изжога, без сахара"
             onChange={(event) => setInput({ ...input, note: event.target.value })}
           />
         </label>
