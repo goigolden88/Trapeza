@@ -421,6 +421,56 @@
   color: var(--text);
 }
 
+/* Переключатель «Блюд» (Р-70): четыре кнопки в одну строку от 360 пикселей —
+   отступ внутри кнопки меньше, чем у прочих чипов; уже — вторая строка.
+   Высота — под палец. */
+.dish-views .chip {
+  min-height: 44px;
+  padding: 0 0.5rem;
+}
+
+/* Прежние места под полем «Где» (Р-70): длинное название переносится. */
+.place-hints .chip {
+  min-height: 44px;
+  max-width: 100%;
+  border-radius: 22px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* «Кафе» (Р-70): место в заголовке — как написано, а не прописными; длинное
+   переносится, число записей рядом — целиком. */
+.cafe .fold__btn {
+  min-width: 0;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+.cafe .fold__summary {
+  flex: none;
+}
+
+/* Блюдо места: название и ярлык в строку, под ними — средняя с основанием. */
+.cafe__dish {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.125rem 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.cafe__name {
+  overflow-wrap: anywhere;
+}
+
+.cafe__basis {
+  grid-column: 1 / -1;
+  font-size: 14px;
+}
+
 /* «Удалить» и выбор, куда перенести блоки, — отдельной строкой под кнопками. */
 .cat__remove {
   display: flex;

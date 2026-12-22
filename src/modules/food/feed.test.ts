@@ -69,6 +69,19 @@ describe('строка ленты на день', () => {
     expect(filterFeed(items, { query: 'сладости апрель' })).toEqual([])
   })
 
+  it('поиск находит день по месту; кривое место ленту не роняет (Р-70)', () => {
+    const items = intakeFeed(
+      [
+        eaten('2026-05-04', 'lunch', 'суп', { place: 'Столовая на углу' }),
+        eaten('2026-05-05', 'lunch', 'суп', { place: 7 as unknown as string }),
+      ],
+      dishes,
+      categories,
+      TODAY,
+    )
+    expect(filterFeed(items, { query: 'столовая май' }).map((item) => item.id)).toEqual(['day:2026-05-04'])
+  })
+
   it('кривая дата — своей строкой, без перехода: запись не теряется', () => {
     const [item] = intakeFeed([eaten('03.02.2026', 'lunch', 'каша')], dishes, categories, TODAY)
     expect(item?.date).toBe('03.02.2026')
@@ -122,6 +135,21 @@ describe('раздел markdown', () => {
     expect(lines).toContain('  - Завтрак: Кофе (09:30, ★5, у дома)')
     expect(lines).toContain('  - Обед: Кофе (★2)')
     expect(lines).toContain('  - Ужин: Кофе (на вокзале)')
+  })
+
+  it('место — между оценкой и заметкой, разметка экранируется; кривое — не видно (Р-70)', () => {
+    const coffee: Dish = { id: 'dish:кофе', updatedAt: at, name: 'Кофе' }
+    const day = [
+      eaten('2026-05-04', 'breakfast', 'кофе', { at: '09:30', rating: 5, place: 'Кофейня у дома', note: 'с молоком' }),
+      eaten('2026-05-04', 'lunch', 'кофе', { place: 'Бар *Угол*' }),
+      eaten('2026-05-04', 'dinner', 'кофе', { place: 7 as unknown as string }),
+      eaten('2026-05-04', 'snack', 'кофе', { place: ' ' }),
+    ]
+    const lines = intakeMarkdown(day, [coffee]).split('\n')
+    expect(lines).toContain('  - Завтрак: Кофе (09:30, ★5, Кофейня у дома, с молоком)')
+    expect(lines).toContain('  - Обед: Кофе (Бар \\*Угол\\*)')
+    expect(lines).toContain('  - Ужин: Кофе')
+    expect(lines).toContain('  - Перекус: Кофе')
   })
 
   it('записей нет — так и сказано', () => {

@@ -97,7 +97,17 @@ export function dishRatingShort(rating: DishRating): string {
   return `${STAR_ON} ${averageText(rating.average)} (${rating.rated})`
 }
 
+/** «по 5 записям из 12» — основание средней (Р-01). */
+function basisText(rating: DishRating): string {
+  return `по ${rating.rated} ${plural(rating.rated, RECORDS_BY)} из ${rating.records}`
+}
+
 /** В карточке блюда: «Оценка 4,2 из 5 — по 5 записям из 12». */
 export function dishRatingLong(rating: DishRating): string {
-  return `Оценка ${averageText(rating.average)} из ${RATING_MAX} — по ${rating.rated} ${plural(rating.rated, RECORDS_BY)} из ${rating.records}`
+  return `Оценка ${averageText(rating.average)} из ${RATING_MAX} — ${basisText(rating)}`
+}
+
+/** На «Кафе» — средняя блюда в одном месте: «★ 4,5 — по 2 записям из 3» (Р-70). */
+export function placeRatingText(rating: DishRating): string {
+  return `${STAR_ON} ${averageText(rating.average)} — ${basisText(rating)}`
 }

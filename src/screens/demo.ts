@@ -205,7 +205,11 @@ const DISHES: readonly [
 ]
 
 /** Что съедено в приёме: блюдо и, по желанию, поля записи. */
-type Eaten = [dish: string, extra?: Pick<Intake, 'portions' | 'grams' | 'at' | 'note'>]
+type Eaten = [dish: string, extra?: Pick<Intake, 'portions' | 'grams' | 'at' | 'note' | 'rating' | 'place'>]
+
+/** Выдуманные места (Р-70): на «Кафе» видны «брать», «не брать» и блюдо без оценки. */
+const COFFEE = 'Кофейня у парка'
+const CANTEEN = 'Столовая на углу'
 
 /** День еды: приёмы с блюдами. Нет приёма — в него ничего не записано. */
 type Menu = Partial<Record<Meal, Eaten[]>>
@@ -248,7 +252,15 @@ function menuOf(ago: number): Menu {
   const soup: Eaten = ago % 2 === 0 ? ['Борщ'] : ['Куриный суп']
   const main: Eaten = ago % 3 === 0 ? ['Курица запечённая'] : ['Котлета']
   const side: Eaten = ago % 2 === 0 ? ['Картофельное пюре'] : ['Макароны']
-  menu.lunch = ago === 5 ? [['Борщ', { portions: 0.5, note: 'в кафе' }], main, ['Салат овощной']] : [soup, main, side]
+  // День 5 — обед в столовой: борщ не удался, котлета хороша, салат без оценки.
+  menu.lunch =
+    ago === 5
+      ? [
+          ['Борщ', { portions: 0.5, rating: 2, place: CANTEEN }],
+          ['Котлета', { rating: 4, place: CANTEEN }],
+          ['Салат овощной', { place: CANTEEN }],
+        ]
+      : [soup, main, side]
   if (COMPOT.includes(ago)) menu.lunch.push(['Компот'])
 
   // Ужин: рыба в свои дни; день 9 — без ужина, у него отметка.
@@ -261,11 +273,12 @@ function menuOf(ago: number): Menu {
           : [['Курица запечённая'], ['Салат овощной']]
   }
 
-  // Перекус: сладкое в свои дни, в остальные — фрукт или кефир.
+  // Перекус: сладкое в свои дни, в остальные — фрукт или кефир. Три раза —
+  // в кофейне: чай оценён дважды из трёх.
   const sweet: Record<number, Eaten[]> = {
-    1: [['Шоколад'], ['Чай']],
-    2: [['Печенье', { portions: 2 }], ['Чай']],
-    6: [['Пирожок с капустой'], ['Чай']],
+    1: [['Шоколад', { place: COFFEE }], ['Чай', { rating: 4, place: COFFEE }]],
+    2: [['Печенье', { portions: 2, rating: 2, place: COFFEE }], ['Чай', { place: COFFEE }]],
+    6: [['Пирожок с капустой', { rating: 5, place: COFFEE }], ['Чай', { rating: 5, place: COFFEE }]],
     9: [['Шоколад']],
     31: [['Пирожок с капустой']],
   }

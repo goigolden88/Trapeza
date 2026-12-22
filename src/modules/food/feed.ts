@@ -24,6 +24,7 @@ import { escapeMarkdown as md, feedHeading, type FeedItem } from '../../shared/c
 import type { Category, Dish, Intake, Meal } from '../../app/model.ts'
 import { kcalText, sumKcal } from './kcal.ts'
 import { FORMS, formatNumber, MEAL_NAMES, MEALS, portions, WEEKDAYS_SHORT } from './labels.ts'
+import { placeOf } from './places.ts'
 import { ratingText } from './rating.ts'
 import { recordPortions, summarize } from './summary.ts'
 
@@ -99,9 +100,10 @@ export function intakeFeed(
   const dishes = new Map(dishList.map((dish) => [dish.id, dish]))
   return [...byDay(intake)].map(([date, records]): FeedItem => {
     const summary = summarize(records, dishes, categories)
-    // Ищутся и категории с группами — «сладости март», — и заметки записей.
+    // Ищутся и категории с группами — «сладости март», — и места, и заметки записей.
     const extra = [
       ...summary.groups.flatMap((group) => [group.name ?? '', ...group.categories.map((line) => line.name)]),
+      ...records.map((record) => placeOf(record) ?? ''),
       ...records.flatMap((record) => (record.note ? [record.note] : [])),
     ]
       .filter(Boolean)
@@ -126,9 +128,17 @@ function dayLabel(date: DateStr): string {
   return `${formatDate(date).slice(0, 5)}, ${weekday}`
 }
 
-/** «Кофе ×2 (09:30, ★5, у дома)» — блюдо с порцией, временем, оценкой (Р-65) и заметкой. */
+/**
+ * «Кофе ×2 (09:30, ★5, Кофейня у дома, с молоком)» — блюдо с порцией, временем,
+ * оценкой (Р-65), местом (Р-70) и заметкой.
+ */
 function recordText(record: Intake, dishes: ReadonlyMap<string, Dish>): string {
-  const extras = [record.at ?? '', ratingText(record), record.note ? md(record.note) : ''].filter(Boolean)
+  const extras = [
+    record.at ?? '',
+    ratingText(record),
+    md(placeOf(record) ?? ''),
+    record.note ? md(record.note) : '',
+  ].filter(Boolean)
   return `${md(dishName(dishes, record))}${amountOf(record)}${extras.length > 0 ? ` (${extras.join(', ')})` : ''}`
 }
 

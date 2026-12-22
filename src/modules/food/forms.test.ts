@@ -230,6 +230,7 @@ describe('правка записи — Р-18', () => {
       grams: '',
       at: '14:00',
       note: '',
+      place: '',
     })
     expect(intakeInput(record).portions).toBe('1')
   })
@@ -244,7 +245,7 @@ describe('правка записи — Р-18', () => {
 
   it('одна порция и пустые поля снимаются; время приводится; заметка без пробелов', () => {
     const read = readIntake(
-      { meal: 'dinner', portions: '1', grams: '', at: '9:05', note: '  в кафе ', rating: undefined },
+      { meal: 'dinner', portions: '1', grams: '', at: '9:05', note: '  в кафе ', rating: undefined, place: '' },
       { ...record, portions: 2, grams: 300, note: 'старое' },
       [],
     )
@@ -276,6 +277,28 @@ describe('правка записи — Р-18', () => {
     const input = intakeInput(record)
     for (const rating of [0, 6, 3.5, Number.NaN]) {
       expect(readIntake({ ...input, rating }, record, [])).toEqual({ problem: 'Оценка — от 1 до 5 звёзд' })
+    }
+  })
+
+  it('место — Р-70: поставить, поправить, стереть; лишние пробелы убираются', () => {
+    const put = readIntake({ ...intakeInput(record), place: '  Кофейня  у дома ' }, record, [])
+    expect(put).toEqual({ record: { ...record, place: 'Кофейня у дома' } })
+    const there = { ...record, place: 'Кофейня у дома' }
+    expect(intakeInput(there).place).toBe('Кофейня у дома')
+    expect(readIntake({ ...intakeInput(there), place: 'Столовая' }, there, [])).toEqual({ record: { ...record, place: 'Столовая' } })
+    for (const place of ['', '   ']) {
+      const cleared = readIntake({ ...intakeInput(there), place }, there, [])
+      expect(cleared).toEqual({ record })
+      expect('record' in cleared && 'place' in cleared.record).toBe(false)
+    }
+  })
+
+  it('место — кривое в записи: поле пустое, сохранение его снимает', () => {
+    for (const place of [7, null, '', '  ']) {
+      const odd = { ...record, place: place as unknown as string }
+      expect(intakeInput(odd).place).toBe('')
+      const read = readIntake(intakeInput(odd), odd, [])
+      expect('record' in read && 'place' in read.record).toBe(false)
     }
   })
 
