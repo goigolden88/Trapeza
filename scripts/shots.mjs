@@ -97,6 +97,31 @@ const clear = (name) => async () => {
   })()`)
 }
 
+/** Выход из демо со включённым звонком и сервером, до которого не достучаться. */
+async function turnBellOn() {
+  await send('Browser.grantPermissions', { origin: new URL(app).origin, permissions: ['notifications'] })
+  // Живёт до конца запуска: снимай после этого демо-экран, и он скрыл бы вызов сервера из демо.
+  await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `{
+      const real = globalThis.fetch
+      globalThis.fetch = (input, init) =>
+        String(input).includes('//zvonok.') ? Promise.reject(new TypeError('нет сети')) : real(input, init)
+    }`,
+  })
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('zvonok', 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('kv')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('kv', 'readwrite')
+      tx.objectStore('kv').put(true, 'trapeza:on')
+      tx.oncomplete = () => { request.result.close(); done(true) }
+    }
+  })`)
+  await run(`window.confirm = () => true`)
+  await tap('.demo-bar__leave')()
+}
+
 /** Поле под палец: подпись есть, высота — не ниже 44 px. */
 const fieldFits = (name) => `(() => {
   const el = document.querySelector('[name="${name}"]')
@@ -178,6 +203,25 @@ const SCREENS = [
   },
   { name: 'feed', route: '/feed', title: 'Лента', ready: exists('.feed__row') },
   { name: 'settings', route: '/settings', title: 'Настройки', ready: exists('.fold__btn') },
+  {
+    name: 'settings-deleted',
+    route: '/',
+    title: 'Сегодня',
+    ready: exists('.meal__records'),
+    // Очищенный приём и удалённое блюдо — строка с несколькими записями и строка с одной.
+    steps: [
+      [
+        async () => {
+          await run(`window.confirm = () => true`)
+          await tap('.meal button', 'Очистить')()
+        },
+        // `p` — полоса демо тоже role="status".
+        `/очищен/.test(document.querySelector('p[role="status"]')?.textContent ?? '')`,
+      ],
+      [() => run(`location.hash = '/settings'`), `document.querySelector('h1')?.textContent.trim() === 'Настройки'`],
+      [tap('.fold__btn', 'Недавно удалённое'), exists('.deleted__row')],
+    ],
+  },
   { name: 'help', route: '/help', title: 'Справка', ready: exists('.fold__btn') },
   {
     name: 'ai',
@@ -185,6 +229,20 @@ const SCREENS = [
     title: 'Спросить ИИ',
     // «Собираю записи…» сменилось размером текста.
     ready: `/знак/.test(document.querySelector('#root')?.textContent ?? '')`,
+  },
+  {
+    // «Напоминания» с включённым звонком (Р-77). В демо звонка нет, поэтому экран — на пустой
+    // настоящей базе: признак «включён» кладётся в базу клиента, а сервер «не отвечает» —
+    // так видна и строка об этом. Последним: `turnBellOn` подменяет сеть до конца запуска.
+    name: 'settings-reminders',
+    route: '/settings',
+    title: 'Настройки',
+    ready: exists('.fold__btn'),
+    steps: [
+      // Итог «включены» — раздел дочитал своё состояние: раньше тап по нему пропал бы.
+      [turnBellOn, `!${exists('.demo-bar')} && /включены, в \\d/.test(document.querySelector('#root')?.textContent ?? '')`],
+      [tap('.fold__btn', 'Напоминания'), exists('input[type="time"]')],
+    ],
   },
 ]
 

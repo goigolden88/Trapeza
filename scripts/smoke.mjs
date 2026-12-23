@@ -171,6 +171,11 @@ function connect(url) {
       return
     }
 
+    // Звонок в прогоне не включают (Р-77): страница, позвавшая сервер, — ошибка, в демо тоже.
+    if (message.method === 'Network.requestWillBeSent' && message.params.request.url.includes('//zvonok.')) {
+      problems.push(`запрос к серверу звонков: ${message.params.request.url}`)
+    }
+
     if (message.method === 'Runtime.exceptionThrown') {
       const details = message.params.exceptionDetails
       problems.push(details.exception?.description ?? details.text)
@@ -734,8 +739,8 @@ async function scenario() {
   check('«Нет, начну своё» — предложение демо больше не появляется', !has(declined, 'Посмотреть на демо-данных'))
   const database = await run(`indexedDB.databases().then((list) => list.map((each) => each.name).sort().join(', '))`)
   check(
-    'база данных называется trapeza, рядом — общая база семьи family (Р-10, Я-35 «FamilyCore»)',
-    database === 'family, trapeza',
+    'база данных называется trapeza, рядом — общая база семьи family и база клиента «Звонка» (Р-10, Р-77, Я-35 «FamilyCore»)',
+    database === 'family, trapeza, zvonok',
     `базы: ${database}`,
   )
 
@@ -1715,6 +1720,25 @@ async function clearScenario() {
     cleared === '· не записан' && !clearButton && lunch === '· 1 блюдо' && has(note, 'очищен: 2 блюда'),
     `${cleared}; обед ${lunch}; «${note}»`,
   )
+
+  // ─ «Недавно удалённое»: очищенный завтрак — одной строкой, свежим сверху, и возвращается на свой день.
+  await go('/settings')
+  await unfold('Недавно удалённое')
+  await sleep(500)
+  const deletedRow = await run(`document.querySelector('.deleted__row')?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+  await act(`byText('.deleted__row:first-child button', 'Вернуть все 2')?.click()`)
+  await sleep(1200)
+  const backNote = await status()
+  await go('/?day=2026-03-12')
+  const back = await mealSummary('Завтрак')
+  check(
+    '«Недавно удалённое» — очищенный приём одной строкой, «Вернуть все» ставит его на свой день — Я-54 «FamilyCore»',
+    /^Завтрак, 12\.03\.2026: (Щи|Компот) /.test(deletedRow) && has(backNote, 'Вернулось: Завтрак, 12.03.2026') && back === '· 2 блюда',
+    `«${deletedRow}»; «${backNote}»; ${back}`,
+  )
+  await act(`window.confirm = () => true`)
+  await clickInMeal('Завтрак', 'Очистить')
+  await sleep(1200)
 
   // Обед — тем же путём: день снова пуст.
   await clickInMeal('Обед', 'Очистить')
@@ -2776,7 +2800,7 @@ async function repeatScenario() {
   const reminders = await screen()
   check(
     'напоминание: «Проверить сейчас» доходит; «Не было» — не пропуск, напоминать не о чем — Р-30',
-    granted && line(reminders, 'Напоминать не о чем').trim().startsWith('Напоминать не о чем — вчерашние приёмы и сегодняшний день записаны.'),
+    granted && line(reminders, 'Напоминать не о чем').trim().startsWith('Напоминать не о чем — пришло пустое уведомление'),
     line(reminders, 'Напоминать не о чем') || line(reminders, 'Уведомление'),
   )
 }

@@ -25,8 +25,8 @@ export default defineConfig({
     shortcuts: SHORTCUTS.map((shortcut) => ({ name: shortcut.name, url: shortcutUrl(BASE, shortcut.go) })),
   }),
 
-  // Тесты ядра гоняет CI ядра; здесь — только свои (Р-52).
+  // Тесты ядра гоняет CI ядра, тесты «Звонка» — CI «Звонка»; здесь — только свои (Р-52, Р-77).
   test: {
-    exclude: [...configDefaults.exclude, 'src/shared/**'],
+    exclude: [...configDefaults.exclude, 'src/shared/**', 'zvonok/**'],
   },
 })

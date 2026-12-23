@@ -3,6 +3,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { config } from './app/config.ts'
 import { db, sync } from './app/core.ts'
 import { watchMerges, watchSkips } from './modules/food/useFood.ts'
+import { reminders } from './notify.ts'
 import { CoreProvider } from './shared/ui/core.tsx'
 import { Layout, type Tab } from './shared/ui/Layout.tsx'
 import { Ask } from './screens/Ask.tsx'
@@ -44,6 +45,8 @@ export function App() {
   useEffect(() => watchMerges(), [])
   // «Не было» снимается записанной едой (Р-59) — тоже одно на приложение.
   useEffect(() => watchSkips(), [])
+  // План звонков следует за записями (Р-77). Не включён — в сеть не ходит; в демо его нет.
+  useEffect(() => reminders.bell?.start(), [])
 
   return (
     <CoreProvider value={{ config, db, sync }}>
