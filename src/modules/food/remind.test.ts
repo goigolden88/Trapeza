@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Intake } from '../../app/model.ts'
-import { unfilledNotice } from './remind.ts'
+import type { Intake, Skip } from '../../app/model.ts'
+import { lastEntryDay, unfilledNotice } from './remind.ts'
 import { MAIN_MEALS, skipKey } from './skips.ts'
 
 const at = '2026-09-16T10:00:00.000Z'
@@ -52,5 +52,25 @@ describe('напоминание о незаполненном дне — Р-30'
     const intake = [eaten(yesterday, 'lunch'), eaten(yesterday, 'dinner'), eaten(today, 'lunch')]
     expect(unfilledNotice(intake, today, [], MAIN_MEALS)?.title).toBe('Вчера не записан: завтрак')
     expect(unfilledNotice(intake, today, [], ['lunch', 'dinner'])).toBeNull()
+  })
+
+  it('в последний раз — сказано, что дальше тишина; не о чем — и сказать нечего — Р-77', () => {
+    expect(unfilledNotice(fullYesterday, today, [], MAIN_MEALS, true)?.body).toMatch(/ Больше не напомню, пока не появится запись\.$/)
+    expect(unfilledNotice([...fullYesterday, eaten(today, 'lunch')], today, [], MAIN_MEALS, true)).toBeNull()
+  })
+})
+
+describe('день последней записи — Р-77', () => {
+  const skip = (date: string, fields: Partial<Skip> = {}): Skip => ({ id: `s${date}`, updatedAt: at, date, meal: 'lunch', ...fields })
+
+  it('поздний из еды и отметок «Не было»; нет ни того ни другого — null', () => {
+    expect(lastEntryDay([], [], today)).toBeNull()
+    expect(lastEntryDay([eaten('2026-09-15', 'lunch'), eaten('2026-09-10', 'lunch')], [skip('2026-09-12')], today)).toBe('2026-09-15')
+    expect(lastEntryDay([eaten('2026-09-10', 'lunch')], [skip('2026-09-12')], today)).toBe('2026-09-12')
+  })
+
+  it('не позже спрошенного дня; удалённое и испорченная дата — не в счёт', () => {
+    const intake = [eaten('2026-09-10', 'lunch'), eaten('2026-09-20', 'lunch'), eaten(today, 'lunch', { deleted: true }), eaten('2026-09-1', 'lunch')]
+    expect(lastEntryDay(intake, [skip(yesterday, { deleted: true })], today)).toBe('2026-09-10')
   })
 })
