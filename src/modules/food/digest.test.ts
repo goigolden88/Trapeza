@@ -161,7 +161,32 @@ describe('нормы — вердикт экрана «Неделя» (Р-24, Р
   it('идущая — не ясна, пока исход зависит от дней впереди', () => {
     expect(metric(current, 'norm.01NORMSWEET')).toMatchObject({
       value: { verdict: 'open' },
-      basis: 'не больше 2 дней: 1 день с записью, 5 без записей или впереди',
+      basis: 'не больше 2 дней: 1 день с записью, 5 без записей или не закончились',
+    })
+  })
+
+  it('понедельник утром: завтрак не проваливает «не меньше 7» — ни у недели, ни у месяца — Р-74', () => {
+    const daily: Norm = { id: '01NORMSOUP', updatedAt: at, name: 'Супы', categoryIds: ['cat:Супы'], minDays: 7, order: 0 }
+    const monday = '2026-02-09'
+    const [, week, , month] = summary({ ...data, norms: [daily], intake: [eaten(monday, 'breakfast', 'Сырок')] }, monday).periods
+    expect(metric(week, 'norm.01NORMSOUP')).toMatchObject({
+      value: { verdict: 'open' },
+      basis: 'не меньше 7 дней: 0 дней с записью, 7 без записей или не закончились',
+    })
+    expect(metric(month, 'norm.01NORMSOUP')).toMatchObject({ value: { unknown: UNKNOWN.notEnough } })
+    expect(metric(month, 'norm.01NORMSOUP').basis).toContain('идущая неделя пока не ясна')
+  })
+
+  it('воскресенье без сладкого — ещё не закончилось; в понедельник неделя судится, как прежде — Р-74', () => {
+    const days = ['09', '10', '11', '12', '13', '14', '15']
+    const full = { ...data, intake: days.map((day, index) => eaten(`2026-02-${day}`, 'lunch', index < 2 ? 'Торт' : 'Щи')) }
+    expect(metric(summary(full, '2026-02-15').periods[1], 'norm.01NORMSWEET')).toMatchObject({
+      value: { verdict: 'open' },
+      basis: 'не больше 2 дней: 2 дня с записью, 1 без записей или не закончился',
+    })
+    expect(metric(summary(full, '2026-02-16').periods[0], 'norm.01NORMSWEET')).toMatchObject({
+      value: { verdict: 'met' },
+      basis: 'не больше 2 дней: 2 дня с записью',
     })
   })
 

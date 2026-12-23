@@ -79,7 +79,7 @@ describe.each(DAYS)('демо от %s', (day) => {
     expect(sweet).toBeDefined()
     if (!sweet) return
     const index = indexDays(data.intake, new Map(data.dishes.map((each) => [each.id, each])))
-    const check = checkWeek(sweet, index, addDays(day, -7))
+    const check = checkWeek(sweet, index, addDays(day, -7), day)
     expect(check.week).toEqual(weekPeriod(addDays(day, -7)))
     expect(check.verdict).toBe('failed')
   })

@@ -4,7 +4,8 @@
  * «Раз» — день, в котором есть запись хоть одной категории нормы. День
  * недели без единой записи еды — неизвестен: в нём могло быть что угодно,
  * и итог недели считается только тогда, когда от неизвестных дней не
- * зависит. Образец — `modules/time/period.ts` «Делу Время» (их Р-45, Р-53,
+ * зависит. Сегодня без категории нормы — тоже неизвестен: день не
+ * кончился (Р-74). Образец — `modules/time/period.ts` «Делу Время» (их Р-45, Р-53,
  * Р-56); там норма — поле категории, здесь — своя запись.
  *
  * Чистые функции, без React и без базы.
@@ -65,7 +66,7 @@ export function indexDays(intake: readonly Intake[], dishes: ReadonlyMap<string,
 
 // ─── Итог недели ───────────────────────────────────────────────────────────
 
-/** Выполнена, провалена или не ясна: зависит от дней без записей (Р-24). */
+/** Выполнена, провалена или не ясна: зависит от неизвестных дней (Р-24, Р-74). */
 export type Verdict = 'met' | 'failed' | 'open'
 
 type Rules = Pick<Norm, 'minDays' | 'maxDays'>
@@ -92,20 +93,25 @@ export type WeekCheck = {
   week: Period
   /** Дней с записью категории нормы. */
   days: number
-  /** Дней недели без единой записи — прошедших и будущих. */
+  /** Неизвестных дней: без единой записи или не закончившихся без категории нормы (Р-74). */
   unknown: number
   verdict: Verdict
 }
 
-/** Норма за неделю дня `day`. Будущие дни неизвестны так же, как забытые. */
-export function checkWeek(norm: Norm, index: DayIndex, day: DateStr): WeekCheck {
+/**
+ * Норма за неделю дня `day`. Будущие дни неизвестны так же, как забытые.
+ * Сегодня с категорией нормы — в счёте сразу, без неё — неизвестен, даже
+ * с записями: день не кончился (Р-74). `today` — настоящее сегодня, а не
+ * показанный день.
+ */
+export function checkWeek(norm: Norm, index: DayIndex, day: DateStr, today: DateStr): WeekCheck {
   const week = weekPeriod(day)
   let days = 0
   let unknown = 0
   for (const date of periodDays(week)) {
     const categories = index.byDay.get(date)
-    if (!categories) unknown += 1
-    else if (norm.categoryIds.some((id) => categories.has(id))) days += 1
+    if (categories && norm.categoryIds.some((id) => categories.has(id))) days += 1
+    else if (!categories || date >= today) unknown += 1
   }
   return { week, days, unknown, verdict: verdictOf(norm, days, unknown) }
 }
@@ -149,7 +155,7 @@ export function normHistory(norm: Norm, index: DayIndex, day: DateStr, today: Da
   const weeks: WeekCheck[] = []
   let open = 0
   for (let monday = start; monday <= last; monday = addDays(monday, 7)) {
-    const check = checkWeek(norm, index, monday)
+    const check = checkWeek(norm, index, monday, today)
     if (check.week.to >= today) break
     if (check.unknown === WEEK_DAYS) continue
     if (check.verdict === 'open') open += 1
@@ -176,13 +182,15 @@ export type Touch = {
 
 /**
  * Нормы, которые задела запись (Р-25): категория её блюда стоит в норме.
- * `intake` — записи до неё; запись с тем же id заменяется.
+ * `intake` — записи до неё; запись с тем же id заменяется. `today` — не день
+ * записи: она бывает и задним числом.
  */
 export function touchedNorms(
   norms: readonly Norm[],
   intake: readonly Intake[],
   dishes: ReadonlyMap<string, Dish>,
   record: Intake,
+  today: DateStr,
 ): Touch[] {
   const categoryId = dishes.get(record.dishId)?.categoryId
   if (categoryId === undefined) return []
@@ -195,7 +203,7 @@ export function touchedNorms(
   const had = before.byDay.get(record.date)
   return list.map((norm) => ({
     norm,
-    check: checkWeek(norm, after, record.date),
+    check: checkWeek(norm, after, record.date, today),
     already: had !== undefined && norm.categoryIds.some((id) => had.has(id)),
   }))
 }

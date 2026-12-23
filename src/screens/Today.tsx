@@ -268,6 +268,7 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
           key={meal}
           meal={meal}
           day={day}
+          today={today}
           current={meal === current}
           open={meal === open}
           onToggle={() => setChosen(meal === open ? null : meal)}
@@ -298,6 +299,7 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
 function MealBlock({
   meal,
   day,
+  today,
   current,
   open,
   onToggle,
@@ -317,6 +319,7 @@ function MealBlock({
 }: {
   meal: Meal
   day: DateStr
+  today: DateStr
   current: boolean
   open: boolean
   onToggle: () => void
@@ -398,6 +401,7 @@ function MealBlock({
         <DishPicker
           meal={meal}
           day={day}
+          today={today}
           records={records}
           live={live}
           categories={categories}
@@ -1095,6 +1099,7 @@ function SaveTemplate({
 function DishPicker({
   meal,
   day,
+  today,
   records,
   live,
   categories,
@@ -1106,6 +1111,8 @@ function DishPicker({
 }: {
   meal: Meal
   day: DateStr
+  /** Настоящее сегодня: показанный день бывает и прошлым (Р-74). */
+  today: DateStr
   records: Intake[]
   live: Dish[]
   categories: Category[]
@@ -1150,7 +1157,7 @@ function DishPicker({
       const amount = amountText(result.record)
       // Задетые нормы — по записям до тапа: запись в базу уже ушла, а экран
       // перечитает её чуть позже.
-      const touches = touchedNorms(norms, intake, dishes, result.record).map(touchText)
+      const touches = touchedNorms(norms, intake, dishes, result.record, today).map(touchText)
       onNote([`${MEAL_NAMES[meal]}: ${dish.name}${amount ? ` — ${amount}` : ''}`, ...touches].join(' · '))
     }
   }
@@ -1252,7 +1259,7 @@ function NormsBlock({ day, today, data, dishes }: { day: DateStr; today: DateStr
           {norms.map((norm) => (
             <tr key={norm.id}>
               <td>{norm.name}</td>
-              <td className="num">{normCheckText(norm, checkWeek(norm, index, day))}</td>
+              <td className="num">{normCheckText(norm, checkWeek(norm, index, day, today))}</td>
             </tr>
           ))}
         </tbody>

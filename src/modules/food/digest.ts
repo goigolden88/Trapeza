@@ -107,8 +107,11 @@ function weekMetrics(data: DigestData, dishes: ReadonlyMap<string, Dish>, index:
   ]
 
   for (const norm of activeNorms(data.norms)) {
-    const check = checkWeek(norm, index, from)
-    const unknown = check.unknown === 0 ? '' : `, ${check.unknown} ${current ? 'без записей или впереди' : 'без записей'}`
+    const check = checkWeek(norm, index, from, day)
+    // Не `current`: в воскресенье наступили все семь дней, но оно ещё не кончилось (Р-74).
+    const going = check.week.to >= day
+    const unfinished = going ? ` или ${plural(check.unknown, ['не закончился', 'не закончились', 'не закончились'])}` : ''
+    const unknown = check.unknown === 0 ? '' : `, ${check.unknown} без записей${unfinished}`
     metrics.push({
       key: `norm.${norm.id}`,
       label: `Норма: ${norm.name}`,
