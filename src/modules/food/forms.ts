@@ -256,7 +256,8 @@ export function stepPortions(text: string, direction: 1 | -1): string {
 /**
  * Правка записи → запись или причина отказа. `others` — живые записи того
  * же дня: в приёме, куда запись переезжает, этого блюда быть не должно —
- * одинаковые блюда приёма пишутся одной записью.
+ * одинаковые блюда приёма пишутся одной записью. Приём прежний — двойник
+ * не мешает: он законен (Р-20), и правится каждая из записей (Р-75).
  */
 export function readIntake(
   input: IntakeInput,
@@ -273,10 +274,11 @@ export function readIntake(
     return { problem: `Оценка — от 1 до ${RATING_MAX} звёзд` }
   }
 
-  const twin = others.find(
+  const moves = input.meal !== record.meal
+  const twin = others.some(
     (other) => !other.deleted && other.id !== record.id && other.meal === input.meal && other.dishId === record.dishId,
   )
-  if (twin) return { problem: 'В этом приёме это блюдо уже записано — поправьте порции там' }
+  if (moves && twin) return { problem: 'В этом приёме это блюдо уже записано — поправьте порции там' }
 
   const next: Intake = { ...record, meal: input.meal }
   const set = <K extends 'portions' | 'grams' | 'at' | 'note' | 'rating' | 'place'>(key: K, value: Intake[K] | undefined) => {
@@ -292,7 +294,26 @@ export function readIntake(
   return { record: next }
 }
 
-/** Порция записи словами: «1,5 порции», «250 г», пусто — одна порция. */
+/**
+ * Вопрос перед удалением записи (Р-75): названо то, чего тапом по блюду не
+ * вернуть, — оценка, место, заметка. Ничего из этого нет — `null`, вопроса
+ * нет. Кривые оценка и место на экране не видны и в счёт не идут.
+ */
+export function removeQuestion(record: Intake, dishName: string | undefined): string | null {
+  const lost: string[] = []
+  if (ratingOf(record) !== undefined) lost.push('оценка')
+  if (placeOf(record) !== undefined) lost.push('место')
+  if (record.note?.trim()) lost.push('заметка')
+  const last = lost.pop()
+  if (last === undefined) return null
+
+  const what = dishName === undefined ? 'запись' : `«${dishName}»`
+  return lost.length > 0
+    ? `Удалить ${what}? Пропадут ${lost.join(', ')} и ${last}.`
+    : `Удалить ${what}? Пропадёт ${last}.`
+}
+
+/** Порция записи словами:«1,5 порции», «250 г», пусто — одна порция. */
 export function amountText(record: Pick<Intake, 'grams' | 'portions'>): string {
   if (record.grams !== undefined) return `${numberText(record.grams)} г`
   if (record.portions === undefined || record.portions === 1) return ''

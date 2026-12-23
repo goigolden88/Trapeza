@@ -5,8 +5,8 @@ import { addDays, formatDate, formatDateLong, formatPeriod, nowIso, plural, week
 import { ulid } from '../shared/core/id.ts'
 import type { Category, Dish, Intake, Meal, Norm, Skip, Template } from '../app/model.ts'
 import { activeDishes, createDishFromSearch } from '../modules/food/catalog.ts'
-import { clearMeal, dayMeals, tapDish, viewedDay } from '../modules/food/day.ts'
-import { amountText, intakeInput, readIntake, stepPortions, type IntakeInput } from '../modules/food/forms.ts'
+import { clearMeal, dayMeals, viewedDay } from '../modules/food/day.ts'
+import { amountText, intakeInput, readIntake, removeQuestion, stepPortions, type IntakeInput } from '../modules/food/forms.ts'
 import { kcalText } from '../modules/food/kcal.ts'
 import { FORMS, formatNumber, MEAL_NAMES, MEALS, normCheckText, portions, touchText } from '../modules/food/labels.ts'
 import { currentMeal, DEFAULT_MEAL_HOURS, MEAL_HOURS_KEY, readMealHours, startedMeals, type MealHours } from '../modules/food/meals.ts'
@@ -30,7 +30,7 @@ import {
   type PlacedItem,
   type TemplateKind,
 } from '../modules/food/templates.ts'
-import { useFood, type Food } from '../modules/food/useFood.ts'
+import { useFood, writeTap, type Food } from '../modules/food/useFood.ts'
 import { clearSkip, createSkip, readMainMeals, skipKey, skipOf, skippedKeys } from '../modules/food/skips.ts'
 import {
   offerText,
@@ -479,6 +479,13 @@ function RecordEditor({
     if (await save(() => db.put('intake', read.record))) onDone()
   }
 
+  async function remove() {
+    // По сохранённой записи, а не по полям формы: пропадёт то, что в базе (Р-75).
+    const question = removeQuestion(record, dish?.name)
+    if (question !== null && !window.confirm(question)) return
+    if (await save(() => db.remove('intake', record.id))) onDone()
+  }
+
   return (
     <li>
       <form
@@ -613,18 +620,17 @@ function RecordEditor({
         </label>
         {problem && <p className="error">{problem}</p>}
         <div className="form__actions">
-          <button
-            type="button"
-            className="btn btn--danger"
-            onClick={() => void save(() => db.remove('intake', record.id)).then((done) => done && onDone())}
-          >
-            Удалить
-          </button>
           <button type="button" className="btn" onClick={onDone}>
             Отмена
           </button>
           <button type="submit" className="btn btn--primary">
             Сохранить
+          </button>
+        </div>
+        {/* Своей строкой, как у блюда на «Блюдах»: три кнопки в ряд на узкий телефон не входят. */}
+        <div className="cat__remove">
+          <button type="button" className="btn btn--danger" onClick={() => void remove()}>
+            Удалить
           </button>
         </div>
       </form>
@@ -1123,8 +1129,8 @@ function DishPicker({
   onNote: (text: string) => void
 }) {
   const [query, setQuery] = useState('')
-  // Только «Завести и записать»: тап по блюду не защищается — повторный тап
-  // прибавляет порцию (Р-20).
+  // Только «Завести и записать»: кнопки блюд не гаснут — повторный тап
+  // прибавляет порцию, а быстрые тапы ждут друг друга в `writeTap`.
   const { busy, once } = useOnce()
   const present = new Set(records.map((record) => record.dishId))
   const key = normName(query)
@@ -1148,18 +1154,19 @@ function DishPicker({
   )
 
   async function tap(dish: Dish) {
-    const result = tapDish(records, dish.id, () => ({ id: ulid(), updatedAt: nowIso(), date: day, meal }))
-    if ('blocked' in result) {
-      onNote(`«${dish.name}» здесь уже записано в граммах — поправьте ту запись`)
-      return
-    }
-    if (await save(() => db.put('intake', result.record))) {
+    await save(async () => {
+      const { before, result } = await writeTap(day, meal, dish.id)
+      if ('blocked' in result) {
+        onNote(`«${dish.name}» здесь уже записано в граммах — поправьте ту запись`)
+        return
+      }
       const amount = amountText(result.record)
-      // Задетые нормы — по записям до тапа: запись в базу уже ушла, а экран
-      // перечитает её чуть позже.
-      const touches = touchedNorms(norms, intake, dishes, result.record, today).map(touchText)
+      // Задетые нормы — по записям до тапа. Этот день — из базы: экран при
+      // быстрых тапах отстаёт и прошлого тапа ещё не знает.
+      const known = [...intake.filter((record) => record.date !== day), ...before]
+      const touches = touchedNorms(norms, known, dishes, result.record, today).map(touchText)
       onNote([`${MEAL_NAMES[meal]}: ${dish.name}${amount ? ` — ${amount}` : ''}`, ...touches].join(' · '))
-    }
+    })
   }
 
   // Поиск не нашёл ничего — блюдо заводится отсюда и сразу записывается (Р-36).

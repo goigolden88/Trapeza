@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { db } from '../../app/core.ts'
-import type { MainMeals, Skip, SyncedStore } from '../../app/model.ts'
+import type { Intake, MainMeals, Meal, Skip, SyncedStore } from '../../app/model.ts'
+import { nowIso, type DateStr } from '../../shared/core/dates.ts'
+import { ulid } from '../../shared/core/id.ts'
 import { reconcilePlan, type CatalogData, type CatalogPlan } from './catalog.ts'
+import { dayMeals, tapDish } from './day.ts'
 import { liftedSkips } from './skips.ts'
 
 /** Хранилища еды — все синхронизируемые. */
@@ -70,8 +73,35 @@ export function useFood(): Food {
   return state
 }
 
+/** Очередь тапов — одна на приложение и вне отрисовки: экран о ней не знает. */
+let taps: Promise<unknown> = Promise.resolve()
+
 /**
- * Записать план справочника. Сначала то, что ссылается, надгробия и
+ * Тап по блюду — в базу. Тапы идут по очереди, и каждый читает приём из базы,
+ * а не с экрана: экран перечитывает её позже, и второй быстрый тап не увидел
+ * бы первого — вышли бы две записи вместо «2 порции» (Р-11).
+ *
+ * `before` — живые записи дня до тапа: по ним видно, какие нормы он задел.
+ * Сбой уходит тому, кто тапнул, а очередь идёт дальше.
+ */
+export function writeTap(
+  date: DateStr,
+  meal: Meal,
+  dishId: string,
+): Promise<{ before: Intake[]; result: ReturnType<typeof tapDish> }> {
+  const step = taps.then(async () => {
+    const before = await db.getByIndex('intake', 'date', { from: date, to: date })
+    // Порядок — как на экране, по id: порция прибавляется к первой из двойников (Р-20).
+    const result = tapDish(dayMeals(before, date)[meal], dishId, () => ({ id: ulid(), updatedAt: nowIso(), date, meal }))
+    if ('record' in result) await db.put('intake', result.record)
+    return { before, result }
+  })
+  taps = step.catch(() => undefined)
+  return step
+}
+
+/**
+ * Записать план справочника.Сначала то, что ссылается, надгробия и
  * справочники последними: оборвись запись посередине — записи уже у
  * оставшегося блюда, а слияние доделает следующий запуск.
  */
