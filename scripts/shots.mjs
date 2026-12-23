@@ -99,6 +99,25 @@ const clear = (name) => async () => {
   })()`)
 }
 
+/** Выход из демо на пустую свою базу. Полоса уходит раньше перезагрузки, поэтому ждать — новой страницы. */
+async function leaveDemo() {
+  await run(`window.confirm = () => true; window.__inDemo = true`)
+  await tap('.demo-bar__leave')()
+  await waitFor(`!window.__inDemo && document.readyState === 'complete'`, 'страница после выхода из демо')
+}
+
+/** Ответ ИИ с блюдами — в поле импорта, и «Разобрать». */
+const answer = (dishes) => async () => {
+  await run(`(() => {
+    const field = document.querySelector('.import__text')
+    const text = ${JSON.stringify(JSON.stringify({ format: 'trapeza-import', version: 1, dishes }))}
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await waitFor(`[...document.querySelectorAll('.import button')].some((el) => el.textContent.trim() === 'Разобрать' && !el.disabled)`, '«Разобрать»')
+  await tap('.import button', 'Разобрать')()
+}
+
 /** Выход из демо со включённым звонком и сервером, до которого не достучаться. */
 async function turnBellOn() {
   await send('Browser.grantPermissions', { origin: new URL(app).origin, permissions: ['notifications'] })
@@ -120,8 +139,7 @@ async function turnBellOn() {
       tx.oncomplete = () => { request.result.close(); done(true) }
     }
   })`)
-  await run(`window.confirm = () => true`)
-  await tap('.demo-bar__leave')()
+  await leaveDemo()
 }
 
 /** Поле под палец: подпись есть, высота — не ниже 44 px. */
@@ -188,6 +206,43 @@ const SCREENS = [
       [tap('.cat__name', 'Борщ'), exists('.cat__body')],
       [tap('.cat__remove .btn--danger'), exists('[name="dish-move-target"]')],
       [choose('dish-move-target', 'Котлета'), `${fieldFits('dish-move-target')} && /там пусто/.test(document.querySelector('.cat__remove').textContent)`],
+    ],
+  },
+  {
+    // «Заполнить с ИИ» (Р-79): чего не хватает, чипы, «Скопировать»; ответу в демо — «импорта нет».
+    name: 'dishes-fill',
+    route: '/dishes',
+    title: 'Блюда',
+    ready: exists('.dish-group'),
+    steps: [
+      [tap('.fold__btn', 'Заполнить с ИИ'), exists('.fill-parts')],
+      [tap('.fill-parts .chip', 'Состав'), `document.querySelectorAll('.fill-parts .chip--on').length === 2`],
+    ],
+  },
+  {
+    // То же с ответом ИИ и сводкой. В демо импорта нет, поэтому — на пустой настоящей базе:
+    // блюда заводятся тем же импортом, через «Настройки».
+    name: 'dishes-fill-answer',
+    route: '/settings',
+    title: 'Настройки',
+    ready: exists('.fold__btn'),
+    steps: [
+      [leaveDemo, `!${exists('.demo-bar')} && ${exists('.fold__btn')}`],
+      [tap('.fold__btn', 'Экспорт и импорт'), `[...document.querySelectorAll('.fold__btn')].some((el) => el.textContent.trim() === 'Импорт записей')`],
+      [tap('.fold__btn', 'Импорт записей'), exists('.import__text')],
+      [answer(['Чай', 'Вода', 'Борщ', 'Гречневая каша'].map((name) => ({ name }))), exists('.import__plan .btn--primary:enabled')],
+      [tap('.import__plan .btn--primary'), `!${exists('.import__plan')}`],
+      [() => run(`location.hash = '/dishes'`), `[...document.querySelectorAll('.fold__btn')].some((el) => el.textContent.trim() === 'Заполнить с ИИ')`],
+      [tap('.fold__btn', 'Заполнить с ИИ'), exists('[name="fill-answer"]')],
+      [
+        answer([
+          { name: 'Чай', kcalPortion: 2 },
+          { name: 'Вода', kcalPortion: 0 },
+          { name: 'Борщ', portionGrams: 300, kcal100: 50 },
+          { name: 'Гречка', portionGrams: 200, kcal100: 110 },
+        ]),
+        exists('.import__plan .btn--primary:enabled'),
+      ],
     ],
   },
   { name: 'dishes-templates', route: '/dishes?v=templates', title: 'Блюда', ready: exists('.cat') },
@@ -467,8 +522,8 @@ const MEASURE = `(() => {
     if (box.height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - box.height) })
   }
 
-  // Блок «Калории»: кнопка и ссылки на блюда — под палец.
-  for (const el of root.querySelectorAll('.kcal a, .kcal button')) {
+  // Блок «Калории» и «Заполнить с ИИ»: кнопки, поля и ссылки на блюда — под палец.
+  for (const el of root.querySelectorAll('.kcal a, .kcal button, .kcal input, .import button, .import textarea')) {
     const { height } = el.getBoundingClientRect()
     if (visible(el) && height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - height) })
   }
