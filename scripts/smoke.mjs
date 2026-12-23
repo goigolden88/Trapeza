@@ -1428,6 +1428,7 @@ async function scenario() {
   await repeatScenario()
   await skipScenario()
   await clearScenario()
+  await tapsScenario()
   await removeScenario()
   await placeScenario()
   await demoScenario()
@@ -1719,6 +1720,87 @@ async function clearScenario() {
   await clickInMeal('Обед', 'Очистить')
   await sleep(1200)
   await run(`localStorage.removeItem('smokeClearAsked')`)
+}
+
+/**
+ * Быстрые тапы и «Удалить» в правке записи (Р-11, Р-75). На 14 марта, где
+ * других записей нет: что записано здесь, здесь же и стирается.
+ */
+async function tapsScenario() {
+  const records = () => run(`[...document.querySelectorAll('.meal__records .tblock__main')].map((el) => el.textContent.trim())`)
+  await go('/?day=2026-03-14')
+  await openMeal('Обед')
+  await act(`document.querySelectorAll('.meal__pick .fold__btn[aria-expanded="false"]').forEach((el) => el.click())`)
+  await sleep(400)
+
+  // ─ Без паузы: второй тап раньше, чем экран перечитает базу.
+  await act(`
+    const chip = (name) => [...document.querySelectorAll('.meal__pick .chip')].find((el) => el.textContent.trim() === name)
+    chip('Компот')?.click()
+    chip('Компот')?.click()
+    chip('Щи')?.click()
+    chip('Борщ')?.click()
+  `)
+  await sleep(1200)
+  const tapped = await records()
+  check(
+    'быстрые тапы: два по одному блюду — одна запись «2 порции», по разным — разные записи — Р-11',
+    JSON.stringify(tapped) === JSON.stringify(['Компот · 2 порции', 'Щи', 'Борщ']),
+    JSON.stringify(tapped),
+  )
+
+  // ─ «Удалить» — своей строкой, в рамке формы, под палец.
+  await editRecord('Компот')
+  const removeFit = await atWidths([320, 360], `(() => {
+    const box = (el) => el.getBoundingClientRect()
+    const form = document.querySelector('.meal__records .form')
+    const remove = form?.querySelector('.btn--danger')
+    const actions = form?.querySelector('.form__actions')
+    if (!remove || !actions) return null
+    return {
+      fit: ${fitOf('.meal__records .form .btn')},
+      inside: [...form.querySelectorAll('.btn')].every((el) => box(el).left >= box(form).left && box(el).right <= box(form).right),
+      below: box(remove).top >= box(actions).bottom,
+    }
+  })()`)
+  check(
+    '«Удалить» в правке записи на 320 и 360: под «Отмена» и «Сохранить», в рамке формы, касания от 44 — Р-75',
+    removeFit.every(({ seen }) => seen !== null && fits(seen.fit) && seen.fit.count === 3 && seen.inside && seen.below),
+    JSON.stringify(removeFit),
+  )
+
+  // ─ У записи есть оценка и заметка — вопрос; «Отмена» её оставляет.
+  await act(`set(document.querySelector('[name="intake-note"]'), 'без сахара')`)
+  await rateAndSave(4)
+  const removeRecord = async (name, answer) => {
+    await act(`localStorage.removeItem('smokeRemoveAsked'); window.confirm = (text) => { localStorage.setItem('smokeRemoveAsked', text); return ${answer} }`)
+    await editRecord(name)
+    await act(`byText('button', 'Удалить')?.click()`)
+    await sleep(800)
+    return run(`localStorage.getItem('smokeRemoveAsked')`)
+  }
+  const asked = await removeRecord('Компот', false)
+  await act(`byText('button', 'Отмена')?.click()`)
+  await sleep(400)
+  const kept = await records()
+  await removeRecord('Компот', true)
+  const removed = await records()
+  check(
+    '«Удалить» запись с оценкой и заметкой спрашивает и называет их; «Отмена» — на месте, «ОК» — удалена — Р-75',
+    asked === 'Удалить «Компот»? Пропадут оценка и заметка.' &&
+      kept?.[0] === 'Компот · 2 порции · ★4 без сахара' &&
+      JSON.stringify(removed) === JSON.stringify(['Щи', 'Борщ']),
+    `«${asked}»; ${JSON.stringify(kept)} → ${JSON.stringify(removed)}`,
+  )
+
+  // ─ Терять нечего — без вопроса. День снова пуст.
+  const silent = [await removeRecord('Щи', false), await removeRecord('Борщ', false)]
+  const left = await records()
+  check(
+    '«Удалить» запись без оценки, места и заметки — без вопроса — Р-75',
+    silent.every((each) => each === null) && left?.length === 0,
+    `вопросы ${JSON.stringify(silent)}; осталось ${JSON.stringify(left)}`,
+  )
 }
 
 /** Строка списка на «Блюдах» — блюда или категории — по названию до « · ». */

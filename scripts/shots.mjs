@@ -4,7 +4,8 @@
  * Прогон (`smoke.mjs`) отвечает, работает ли приложение; этот скрипт — как
  * оно выглядит. Он кладёт в `shots/` картинку каждого экрана на телефоне
  * и на компьютере и на шести ширинах окна ищет вылезшее: прокрутку страницы
- * вбок, элемент за краем окна, надпись шире своего места.
+ * вбок, элемент за краем окна, надпись шире своего места, кнопку формы за её
+ * рамкой или ниже касания.
  *
  * Запуск: `npm run shots` — все экраны, `npm run shots -- week` — только те,
  * чьё имя начинается с `week`. Картинка — `<экран>-<вид>-<ширина>.png`; вид
@@ -57,13 +58,10 @@ const WAIT_MS = 20000
 
 /**
  * Нарушения, которые уже есть: они печатаются, но не валят запуск. Чинят их
- * отдельными задачами и убирают отсюда. `element` — как в выводе скрипта.
+ * отдельными задачами и убирают отсюда. Строка — `{ screen, width, element }`,
+ * `element` — как в выводе скрипта.
  */
-const KNOWN = [
-  // Правка записи: три кнопки в ряд не помещаются, и «Удалить» уходит за левый край.
-  { screen: 'today-edit', width: 320, element: 'button.btn.btn--danger «Удалить»' },
-  { screen: 'today-edit', width: 360, element: 'button.btn.btn--danger «Удалить»' },
-]
+const KNOWN = []
 
 // ─── Экраны ────────────────────────────────────────────────────────────────
 
@@ -353,6 +351,16 @@ const MEASURE = `(() => {
     let nested = false
     for (let up = el.parentElement; up && !nested; up = up.parentElement) nested = out.has(up)
     if (!nested && !inScroller(el)) found.push({ what: 'за краем окна', element: named(el), by: Math.ceil(by) })
+  }
+
+  // Рамка формы стоит с отступом от края окна: вылезшее из неё за край может и не выйти.
+  for (const el of root.querySelectorAll('.form .btn')) {
+    if (!visible(el)) continue
+    const box = el.getBoundingClientRect()
+    const frame = el.closest('.form').getBoundingClientRect()
+    const by = Math.max(box.right - frame.right, frame.left - box.left)
+    if (by > 0.5) found.push({ what: 'за рамкой формы', element: named(el), by: Math.ceil(by) })
+    if (box.height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - box.height) })
   }
 
   const wide = []

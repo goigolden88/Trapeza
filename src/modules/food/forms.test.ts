@@ -11,6 +11,7 @@ import {
   readDish,
   readIngredientRows,
   readIntake,
+  removeQuestion,
   stepPortions,
   type IngredientInput,
 } from './forms.ts'
@@ -310,6 +311,36 @@ describe('правка записи — Р-18', () => {
     const twin = { ...record, id: 'i2', meal: 'dinner' as const }
     expect(readIntake({ ...input, meal: 'dinner' }, record, [record, twin])).toHaveProperty('problem')
     expect(readIntake({ ...input, meal: 'dinner' }, record, [record, { ...twin, deleted: true }])).toHaveProperty('record')
+  })
+
+  it('двойник в приёме — Р-75: приём прежний — сохраняется всё; переезд к двойнику — отказ', () => {
+    const twin = { ...record, id: 'i2' }
+    const input = { ...intakeInput(record), grams: '250', rating: 4, place: 'Столовая', note: 'горячий' }
+    expect(readIntake(input, record, [record, twin])).toEqual({
+      record: { ...record, grams: 250, rating: 4, place: 'Столовая', note: 'горячий' },
+    })
+    expect(readIntake({ ...intakeInput(twin), portions: '2' }, twin, [record, twin])).toEqual({ record: { ...twin, portions: 2 } })
+    // Уехать от двойника можно; туда, где это блюдо стоит, — нет.
+    expect(readIntake({ ...input, meal: 'dinner' }, record, [record, twin])).toHaveProperty('record.meal', 'dinner')
+    const there = { ...record, id: 'i3', meal: 'dinner' as const }
+    expect(readIntake({ ...input, meal: 'dinner' }, record, [record, twin, there])).toEqual({
+      problem: 'В этом приёме это блюдо уже записано — поправьте порции там',
+    })
+  })
+
+  it('вопрос перед удалением — Р-75: названо то, что пропадёт; нечему — вопроса нет', () => {
+    const ask = (fields: Partial<Intake>) => removeQuestion({ ...record, ...fields }, 'Борщ')
+    expect(ask({})).toBeNull()
+    expect(ask({ portions: 2, at: '14:00' })).toBeNull()
+    expect(ask({ grams: 250 })).toBeNull()
+    expect(ask({ rating: 4 })).toBe('Удалить «Борщ»? Пропадёт оценка.')
+    expect(ask({ place: 'Столовая' })).toBe('Удалить «Борщ»? Пропадёт место.')
+    expect(ask({ note: 'горячий' })).toBe('Удалить «Борщ»? Пропадёт заметка.')
+    expect(ask({ rating: 4, note: 'горячий' })).toBe('Удалить «Борщ»? Пропадут оценка и заметка.')
+    expect(ask({ rating: 4, place: 'Столовая', note: 'горячий' })).toBe('Удалить «Борщ»? Пропадут оценка, место и заметка.')
+    // Кривое и пустое на экране не видно — терять нечего.
+    expect(ask({ rating: 9, place: '  ', note: ' ' })).toBeNull()
+    expect(removeQuestion({ ...record, rating: 4 }, undefined)).toBe('Удалить запись? Пропадёт оценка.')
   })
 
   it('порция словами', () => {
