@@ -59,6 +59,11 @@ export function formatKcal(kcal: number): string {
   return Math.round(kcal).toLocaleString('ru-RU')
 }
 
+/** «из 1 записи», «из 11 записей» — основание (Р-01). */
+export function ofRecords(total: number): string {
+  return `из ${total} ${plural(total, ['записи', 'записей', 'записей'])}`
+}
+
 /**
  * «1 850 ккал по 9 из 11 записей» — число вместе с основанием (Р-01).
  * Ни у одной записи ккал не известны — так и сказано, без нуля.
@@ -66,7 +71,7 @@ export function formatKcal(kcal: number): string {
  */
 export function kcalText(sum: KcalSum): string {
   if (sum.total === 0) return ''
-  const of = `из ${sum.total} ${plural(sum.total, ['записи', 'записей', 'записей'])}`
+  const of = ofRecords(sum.total)
   if (sum.counted === 0) return `ккал не известны ни у одной ${of}`
   return `${formatKcal(sum.kcal)} ккал по ${sum.counted} ${of}`
 }

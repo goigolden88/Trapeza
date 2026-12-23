@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { db } from '../../app/core.ts'
-import type { Intake, MainMeals, Meal, Skip, SyncedStore } from '../../app/model.ts'
+import type { Intake, KcalNorm, MainMeals, Meal, Skip, SyncedStore } from '../../app/model.ts'
 import { nowIso, type DateStr } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
 import { reconcilePlan, type CatalogData, type CatalogPlan } from './catalog.ts'
@@ -15,8 +15,8 @@ export type Food = {
   error: string
   /** Всё с надгробиями: по ним видно, какие id заняты и куда перенесено. */
   data: { [K in keyof CatalogData]: CatalogData[K][number][] } & {
-    /** Основные приёмы — одна запись, `readMainMeals` (Р-59). */
-    meals: MainMeals[]
+    /** Основные приёмы — `readMainMeals` (Р-59) — и норма калорий — `kcalNormOn` (Р-78). */
+    meals: (MainMeals | KcalNorm)[]
     /** Отметки «Не было»; действующие — `activeSkips` (Р-59). */
     skips: Skip[]
   }
@@ -71,6 +71,35 @@ export function useFood(): Food {
   }, [])
 
   return state
+}
+
+/**
+ * Настройки на все устройства — хранилище `meals`: основные приёмы и норма
+ * калорий. Для «Настроек»: всю еду им читать незачем. Null — ещё читается.
+ */
+export function useSharedSettings(): { records: (MainMeals | KcalNorm)[] | null; error: string } {
+  const [records, setRecords] = useState<(MainMeals | KcalNorm)[] | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let alive = true
+    const load = () =>
+      void db
+        .getAll('meals')
+        .then((list) => alive && setRecords(list))
+        .catch((failure) => alive && setError(describe(failure)))
+    load()
+    // Правка с другого устройства приходит синхронизацией — экран за ней.
+    const off = db.onChange((event) => {
+      if (event.store === 'meals') load()
+    })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+
+  return { records, error }
 }
 
 /** Очередь тапов — одна на приложение и вне отрисовки: экран о ней не знает. */

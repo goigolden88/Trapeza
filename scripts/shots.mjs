@@ -44,6 +44,8 @@ const DEBUG_PORT = 9334
 const TIMEZONE = 'Europe/Moscow'
 const NOW = '2026-11-28T19:30:00+03:00'
 const YESTERDAY = '2026-11-27'
+/** Прошлый день демо, у которого калории известны все и норма выполнена. */
+const KCAL_MET_DAY = '2026-11-21'
 const MONTH = '2026-11'
 
 /** Ширины замера и те из них, на которых снимают. До `DESKTOP` — телефон и планшет. */
@@ -143,6 +145,24 @@ const SCREENS = [
     steps: [[tap('[aria-label^="Поправить: "]'), exists('[name="intake-portions"]')]],
   },
   { name: 'yesterday', route: `/?day=${YESTERDAY}`, title: 'День', ready: exists('.meal__records') },
+  // Норма калорий (Р-78): день с «✓», форма на «Сегодня» и раздел «Настроек».
+  { name: 'kcal-met', route: `/?day=${KCAL_MET_DAY}`, title: 'День', ready: exists('.kcal__bar') },
+  {
+    name: 'kcal-form',
+    route: '/',
+    title: 'Сегодня',
+    ready: exists('.kcal'),
+    steps: [[tap('.kcal .link-btn', 'Поменять норму'), `${fieldFits('kcal-min')} && ${fieldFits('kcal-max')}`]],
+  },
+  {
+    name: 'kcal-settings',
+    route: '/settings',
+    title: 'Настройки',
+    ready: exists('.fold__btn'),
+    steps: [
+      [tap('.fold__btn', 'Норма калорий'), `[...document.querySelectorAll('.link-btn')].some((el) => /норму калорий/.test(el.textContent))`],
+    ],
+  },
   { name: 'week', route: '/week', title: 'Неделя', ready: exists('.norm') },
   { name: 'month', route: `/week?m=${MONTH}`, title: 'Месяц', ready: exists('.norm') },
   { name: 'dishes', route: '/dishes', title: 'Блюда', ready: exists('.dish-group') },
@@ -445,6 +465,12 @@ const MEASURE = `(() => {
     const by = Math.max(box.right - frame.right, frame.left - box.left)
     if (by > 0.5) found.push({ what: 'за рамкой формы', element: named(el), by: Math.ceil(by) })
     if (box.height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - box.height) })
+  }
+
+  // Блок «Калории»: кнопка и ссылки на блюда — под палец.
+  for (const el of root.querySelectorAll('.kcal a, .kcal button')) {
+    const { height } = el.getBoundingClientRect()
+    if (visible(el) && height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - height) })
   }
 
   const wide = []
