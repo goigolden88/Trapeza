@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Dish, Intake, Meal } from '../app/model.ts'
 import { nowIso, today, type DateStr } from '../shared/core/dates.ts'
-import { sumKcal } from '../modules/food/kcal.ts'
+import { KCAL_FIELD_NAMES, kcalGap, readKcal, sumKcal, type KcalField } from '../modules/food/kcal.ts'
 import {
   createKcalNorm,
   kcalBasisText,
@@ -36,8 +36,8 @@ type Records = Food['data']['meals']
 /**
  * Блок «Калории» над приёмами — у дня, на который норма есть. Число — у
  * заголовка, видно и у свёрнутого; под ним — сколько осталось или исход,
- * полоска хода и основание (Р-01). Чего приложение не знает — названо, и эти
- * блюда ведут на «Блюда».
+ * полоска хода и основание (Р-01). Чего приложение не знает — названо, и число
+ * вписывается тут же (Р-79).
  */
 export function KcalBlock({
   day,
@@ -79,21 +79,76 @@ export function KcalBlock({
         {(unknown.dishes.length > 0 || unknown.lost > 0) && (
           <div className="kcal__unknown">
             <span className="muted">Калории не известны:</span>
-            {unknown.dishes.map((dish) => (
-              <Link
-                key={dish.id}
-                className="kcal__dish"
-                to={{ pathname: '/dishes', search: `?q=${encodeURIComponent(dish.name)}` }}
-              >
-                {dish.name}
-              </Link>
-            ))}
+            {unknown.dishes.map((dish) => {
+              const field = kcalGap(records, dish)
+              // Поле в ключе: вписали на 100 г, а не хватает и порции — следующее поле пустое.
+              return <KcalGap key={`${dish.id} ${field}`} dish={dish} field={field} />
+            })}
             {unknown.lost > 0 && <span className="muted">удалённое блюдо</span>}
           </div>
         )}
         <KcalNormEditor records={data.meals} />
       </div>
     </Fold>
+  )
+}
+
+/**
+ * Блюдо без калорий: название ведёт на «Блюда», рядом — поле, чтобы вписать
+ * число, не уходя (Р-79). Сохранилось — база перечитается, и строка уйдёт сама.
+ */
+function KcalGap({ dish, field }: { dish: Dish; field: KcalField }) {
+  const [text, setText] = useState('')
+  const [problem, setProblem] = useState('')
+  const { busy, once } = useOnce()
+  const label = KCAL_FIELD_NAMES[field]
+
+  async function submit() {
+    const read = readKcal(text)
+    if ('problem' in read) {
+      setProblem(read.problem)
+      return
+    }
+    setProblem('')
+    try {
+      // Блюдо — из базы, а не с экрана: правка с другого устройства могла прийти только что.
+      const fresh = (await db.get('dishes', dish.id)) ?? dish
+      await db.put('dishes', { ...fresh, [field]: read.kcal })
+    } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : 'Неизвестная ошибка')
+    }
+  }
+
+  return (
+    <form
+      className="kcal__gap"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault()
+        void once(submit)
+      }}
+    >
+      <Link className="kcal__dish" to={{ pathname: '/dishes', search: `?q=${encodeURIComponent(dish.name)}` }}>
+        {dish.name}
+      </Link>
+      <div className="kcal__gap-line">
+        <label className="field">
+          <span>{label}</span>
+          <input
+            name="kcal-gap"
+            inputMode="decimal"
+            autoComplete="off"
+            aria-label={`${dish.name}: ${label}`}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+        <button type="submit" className="btn" aria-label={`Сохранить калорийность: ${dish.name}`} disabled={busy}>
+          Сохранить
+        </button>
+      </div>
+      {problem && <p className="error">{problem}</p>}
+    </form>
   )
 }
 

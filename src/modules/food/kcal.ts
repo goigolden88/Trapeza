@@ -8,6 +8,7 @@
  */
 
 import { plural } from '../../shared/core/dates.ts'
+import { numberOf } from '../../shared/core/importing.ts'
 import type { Dish, Intake } from '../../app/model.ts'
 
 /** Ккал одной порции: `kcalPortion` или `portionGrams × kcal100 / 100`. Не хватает данных — null. */
@@ -33,6 +34,33 @@ export function intakeKcal(record: Intake, dish: Dish | undefined): number | nul
   }
   const perPortion = portionKcal(dish)
   return perPortion === null ? null : (record.portions ?? 1) * perPortion
+}
+
+/** Поле блюда, которым восполняется неизвестная калорийность. */
+export type KcalField = 'kcalPortion' | 'kcal100'
+
+export const KCAL_FIELD_NAMES: { readonly [F in KcalField]: string } = {
+  kcalPortion: 'ккал на порцию',
+  kcal100: 'ккал на 100 г',
+}
+
+/**
+ * Какого числа не хватает блюду, чтобы его записи посчитались (Р-79): есть
+ * неизвестная запись в граммах — на 100 г, иначе — на порцию.
+ */
+export function kcalGap(records: readonly Intake[], dish: Dish): KcalField {
+  const grams = records.some(
+    (record) =>
+      !record.deleted && record.dishId === dish.id && record.grams !== undefined && intakeKcal(record, dish) === null,
+  )
+  return grams ? 'kcal100' : 'kcalPortion'
+}
+
+/** Калорийность из поля. Ноль годится: вода, чай. */
+export function readKcal(text: string): { kcal: number } | { problem: string } {
+  if (!text.trim()) return { problem: 'Впишите число — ноль тоже годится' }
+  const kcal = numberOf(text)
+  return kcal === null || kcal < 0 ? { problem: 'Калорийность — число не меньше нуля' } : { kcal }
 }
 
 /** Сумма с основанием: сколько ккал, по скольким записям из скольких. */

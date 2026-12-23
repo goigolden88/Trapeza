@@ -56,7 +56,7 @@ describe('раздел dishes', () => {
         { name: 'Щи', category: 'Супы', portionGrams: '300', kcal100: '45,5' },
         { name: 'Сырок', category: 'Сладости', kcalPortion: 150 },
         { name: 'Пастила', category: 'сладости' },
-        { name: 'борщ', kcal100: 60 },
+        { name: 'борщ', category: 'Супы' },
       ],
       base({ categories: [soups], dishes: [borsch] }),
       context(),
@@ -159,15 +159,17 @@ describe('раздел dishes: дозаполнение заведённых б�
   const ingredients = [{ product: 'Свёкла', amount: 100, unit: 'г', aisle: 'Овощи и фрукты' }]
   const read = [{ product: 'Свёкла', amount: 100, unit: 'g', aisle: 'produce' }]
 
-  it('пустые рецепт и состав дописываются, остальные поля блюда не трогаются', () => {
+  it('пустые рецепт и состав дописываются, заполненные поля блюда не трогаются', () => {
+    const known: Dish = { ...borsch, portionGrams: 300, kcal100: 50 }
     const plan = importDishes(
       [{ name: 'борщ', category: 'Первое', portionGrams: 999, kcal100: 1, recipe, ingredients }],
-      base({ categories: [soups], dishes: [borsch] }),
+      base({ categories: [soups], dishes: [known] }),
       context(),
     )
     expect(plan.issues).toEqual([])
+    expect(plan.notes).toEqual([])
     expect(plan.writes.categories).toEqual([])
-    expect(plan.writes.dishes).toEqual([{ ...borsch, updatedAt: now, recipe, ingredients: read }])
+    expect(plan.writes.dishes).toEqual([{ ...known, updatedAt: now, recipe, ingredients: read }])
     expect(plan.added).toEqual([])
     expect(plan.changed).toEqual([{ count: 1, forms: ['блюдо', 'блюда', 'блюд'] }])
     expect(plan.skipped).toBe(0)
@@ -202,8 +204,8 @@ describe('раздел dishes: дозаполнение заведённых б�
     expect(plan.changed).toEqual([{ count: 1, forms: ['блюдо', 'блюда', 'блюд'] }])
   })
 
-  it('без рецепта и состава в файле, как и раньше, — «уже есть»', () => {
-    const plan = importDishes([{ name: 'Борщ', kcal100: 60 }], base({ dishes: [borsch] }), context())
+  it('в файле одно название — «уже есть»', () => {
+    const plan = importDishes([{ name: 'Борщ' }], base({ dishes: [borsch] }), context())
     expect(plan.writes.dishes).toEqual([])
     expect(plan.skipped).toBe(1)
   })
@@ -238,6 +240,97 @@ describe('раздел dishes: дозаполнение заведённых б�
     expect(plan.writes.dishes).toEqual([{ id: 'dish:щи', updatedAt: now, name: 'Щи', recipe }])
     expect(plan.added).toEqual([{ count: 1, forms: ['блюдо', 'блюда', 'блюд'] }])
     expect(plan.changed).toEqual([])
+  })
+})
+
+describe('раздел dishes: калории, порция и категория заведённых блюд (Р-79)', () => {
+  const tea: Dish = { id: 'dish:чай', updatedAt: at, name: 'Чай' }
+  const reasons = (plan: ReturnType<typeof importDishes>) => plan.issues.map((issue) => `${issue.title}: ${issue.reason}`)
+
+  it('пустые порция, калории и категория дописываются; название пишется прежнее', () => {
+    const plan = importDishes(
+      [{ name: 'чай', category: 'супы', portionGrams: 200, kcal100: '1,5' }],
+      base({ categories: [soups], dishes: [tea] }),
+      context(),
+    )
+    expect(plan.issues).toEqual([])
+    expect(plan.writes.categories).toEqual([])
+    expect(plan.writes.dishes).toEqual([
+      { ...tea, updatedAt: now, categoryId: soups.id, portionGrams: 200, kcal100: 1.5 },
+    ])
+    expect(plan.changed).toEqual([{ count: 1, forms: ['блюдо', 'блюда', 'блюд'] }])
+  })
+
+  it('калории — парой: есть одно из чисел — второе из файла не встаёт', () => {
+    const portion: Dish = { ...tea, kcalPortion: 2 }
+    const weight: Dish = { ...borsch, kcal100: 50 }
+    const plan = importDishes(
+      [
+        { name: 'Чай', kcal100: 90 },
+        { name: 'Борщ', kcal100: 90, kcalPortion: 900, portionGrams: 300 },
+      ],
+      base({ dishes: [portion, weight] }),
+      context(),
+    )
+    expect(plan.writes.dishes).toEqual([{ ...weight, updatedAt: now, portionGrams: 300 }])
+    expect(plan.skipped).toBe(1)
+  })
+
+  it('ноль — тоже число: и дописывается, и считается заполненным', () => {
+    const first = importDishes([{ name: 'Чай', kcalPortion: 0 }], base({ dishes: [tea] }), context())
+    expect(first.writes.dishes).toEqual([{ ...tea, updatedAt: now, kcalPortion: 0 }])
+    const again = importDishes([{ name: 'Чай', kcalPortion: 40 }], base({ dishes: first.writes.dishes }), context())
+    expect(again.writes.dishes).toEqual([])
+    expect(again.skipped).toBe(1)
+  })
+
+  it('кривое число — в отчёт с названием, блюдо не трогается', () => {
+    const plan = importDishes(
+      [
+        { name: 'Чай', kcalPortion: 'мало' },
+        { name: 'Борщ', portionGrams: 0, kcal100: 50 },
+      ],
+      base({ dishes: [tea, borsch] }),
+      context(),
+    )
+    expect(reasons(plan)).toEqual(['Чай: ккал на порцию «мало» — не число', 'Борщ: порция «0» — не граммы больше нуля'])
+    expect(plan.writes.dishes).toEqual([])
+    expect(plan.skipped).toBe(0)
+  })
+
+  it('чужая категория не заводится и названа; остальное дописывается', () => {
+    const data = base({ categories: [soups], dishes: [tea] })
+    const both = importDishes([{ name: 'Чай', category: 'Напитки', kcalPortion: 2 }], data, context())
+    expect(both.writes.categories).toEqual([])
+    expect(both.writes.dishes).toEqual([{ ...tea, updatedAt: now, kcalPortion: 2 }])
+    expect(both.notes?.map((note) => note.text)).toEqual(['категории «Напитки» в справочнике нет — не записана'])
+
+    const only = importDishes([{ name: 'Чай', category: 'Напитки' }], data, context())
+    expect(only.writes).toEqual({ categories: [], dishes: [] })
+    expect(reasons(only)).toEqual(['Чай: категории «Напитки» в справочнике нет — не записана'])
+  })
+
+  it('повтор того же файла — менять нечего', () => {
+    const file = [{ name: 'Чай', category: 'Супы', portionGrams: 200, kcal100: 0 }]
+    const first = importDishes(file, base({ categories: [soups], dishes: [tea] }), context())
+    const again = importDishes(file, base({ categories: [soups], dishes: first.writes.dishes }), context())
+    expect(again.writes.dishes).toEqual([])
+    expect(again.changed).toEqual([])
+    expect(again.skipped).toBe(1)
+  })
+
+  it('«только заведённые»: незнакомое блюдо не заводится, а названо', () => {
+    const plan = importDishes(
+      [
+        { name: 'Чай чёрный', category: 'Напитки', kcalPortion: 2 },
+        { name: 'Чай', kcalPortion: 2 },
+      ],
+      base({ dishes: [tea] }),
+      context(),
+      { onlyKnown: true },
+    )
+    expect(reasons(plan)).toEqual(['Чай чёрный: такого блюда в справочнике нет — новые здесь не заводятся'])
+    expect(plan.writes).toEqual({ categories: [], dishes: [{ ...tea, updatedAt: now, kcalPortion: 2 }] })
   })
 })
 

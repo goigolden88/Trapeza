@@ -59,6 +59,7 @@ import {
 import { useFood, writePlan, type Food } from '../modules/food/useFood.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { Cafe } from './Cafe.tsx'
+import { FillDishes } from './FillDishes.tsx'
 
 type Data = Food['data']
 
@@ -193,6 +194,7 @@ export function Dishes() {
           )}
 
           <NewDish data={data} save={save} />
+          <FillDishes data={data} />
 
           {dishes.length === 0 ? (
             <section className="stub block">

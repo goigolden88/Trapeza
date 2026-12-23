@@ -860,7 +860,8 @@ async function scenario() {
     version: 1,
     categories: [{ name: 'Супы', group: 'Первое' }],
     dishes: [
-      { name: 'борщ', category: 'Супы', portionGrams: 300, kcal100: 50 },
+      // Без полей: порцию, калории и категорию импорт дописал бы (Р-79), а борщ нужен пустым.
+      { name: 'борщ' },
       { name: 'Компот', category: 'Напитки', kcalPortion: 80 },
     ],
     intake: [
@@ -1437,7 +1438,125 @@ async function scenario() {
   await removeScenario()
   await placeScenario()
   await kcalScenario()
+  await fillScenario()
   await demoScenario()
+}
+
+/**
+ * Калорийность быстро (Р-79): норма на сегодня и два блюда без калорий —
+ * «Воде» число вписано в блоке «Калории», «Чаю» — ответом ИИ на «Блюдах».
+ */
+async function fillScenario() {
+  const waterRow = `[...document.querySelectorAll('.kcal__gap')].find((el) => el.querySelector('.kcal__dish').textContent.trim() === 'Вода прогона')`
+  const unknown = () => run(`[...document.querySelectorAll('.kcal__dish')].map((el) => el.textContent.trim())`)
+  const numberOf = () => run(`(document.querySelector('.kcal__basis')?.textContent ?? '').replace(/\\s/g, ' ').trim()`)
+
+  await go('/settings')
+  await unfold('Норма калорий')
+  await act(`byText('button', 'Поставить норму калорий')?.click()`)
+  await sleep(300)
+  await act(`set(document.querySelector('[name="kcal-min"]'), '9000')`)
+  await sleep(200)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(800)
+  await go('/')
+  const meal = await run(`[...document.querySelectorAll('.meal')].find((el) => el.querySelector('.meal__pick'))?.querySelector('.fold__btn').textContent.trim() ?? ''`)
+  await openMeal(meal || 'Обед')
+  for (const name of ['Вода прогона', 'Чай прогона']) {
+    await act(`set(document.querySelector('.meal__pick .search'), ${JSON.stringify(name)})`)
+    await sleep(500)
+    await act(`document.querySelector('.meal__pick .pick__new')?.click()`)
+    await sleep(800)
+  }
+
+  // ─ На месте: кривое — отказ, ноль — годится; строка ушла, основание выросло.
+  const listed = await unknown()
+  const basisBefore = await numberOf()
+  const gapFit = await atWidths([320, 360], fitOf('.kcal, .kcal a, .kcal button, .kcal input, .kcal .field > span'))
+  await act(`set(${waterRow}.querySelector('input'), 'мало')`)
+  await sleep(200)
+  await act(`${waterRow}.querySelector('button').click()`)
+  await sleep(400)
+  const refused = await run(`${waterRow}?.querySelector('.error')?.textContent.trim() ?? ''`)
+  await act(`set(${waterRow}.querySelector('input'), '0')`)
+  await sleep(200)
+  await act(`${waterRow}.querySelector('button').click()`)
+  await sleep(800)
+  const left = await unknown()
+  const basisAfter = await numberOf()
+  const basisCount = (text) => Number(/^по (\d+) из/.exec(text)?.[1] ?? 'нет')
+  check(
+    'блок «Калории»: у блюд без калорий поле, кривое — отказ, ноль сохранился — строка ушла, запись вошла в сумму — Р-79',
+    listed?.includes('Вода прогона') &&
+      listed.includes('Чай прогона') &&
+      refused === 'Калорийность — число не меньше нуля' &&
+      left?.includes('Чай прогона') &&
+      !left.includes('Вода прогона') &&
+      basisCount(basisAfter) === basisCount(basisBefore) + 1,
+    `${JSON.stringify(listed)} → ${JSON.stringify(left)}; «${refused}»; «${basisBefore}» → «${basisAfter}»`,
+  )
+  check(
+    'поля калорийности на 320 и 360: всё на месте, касания от 44, вбок не листается — Р-79',
+    gapFit.every(({ seen }) => fits(seen)),
+    JSON.stringify(gapFit),
+  )
+
+  // ─ Одним ответом: запрос — в буфер, ответ — в поле, сводка, запись.
+  await go('/dishes')
+  const heading = await run(`[...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === 'Заполнить с ИИ')
+    ?.parentElement.querySelector('.fold__summary')?.textContent.trim() ?? ''`)
+  await unfold('Заполнить с ИИ')
+  await act(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.smokeCopied = text } }, configurable: true })`)
+  await act(`byText('button', 'Скопировать для ИИ')?.click()`)
+  await sleep(300)
+  const request = (await run(`window.smokeCopied ?? ''`)) ?? ''
+  const answer = JSON.stringify({
+    format: 'trapeza-import',
+    version: 1,
+    dishes: [
+      { name: 'Чай прогона', kcalPortion: 2 },
+      // Заполненное не меняется, переименованное не заводится, кривое названо.
+      { name: 'Вода прогона', kcalPortion: 500 },
+      { name: 'Чай прогона с лимоном', kcalPortion: 5 },
+      { name: 'БОРЩ', kcal100: 'много' },
+    ],
+  })
+  await act(`set(document.querySelector('[name="fill-answer"]'), ${JSON.stringify(`Готово:\n\`\`\`json\n${answer}\n\`\`\``)})`)
+  await sleep(200)
+  await act(`byText('button', 'Разобрать')?.click()`)
+  await sleep(700)
+  const plan = await screen()
+  const blockFit = await atWidths([320, 360], fitOf('.import, .import button, .import textarea, .import p'))
+  await act(`startsWith('button', 'Загрузить')?.click()`)
+  await sleep(1000)
+  const done = await screen()
+  await go('/')
+  const rest = await unknown()
+  check(
+    '«Заполнить с ИИ»: в заголовке — чего не хватает, запрос с названиями блюд — в буфер — Р-79',
+    /^· калорий — у \d+ блюд/.test(heading) && request.includes('"dishes" —') && request.includes('- "Чай прогона" — "portionGrams" и "kcal100"') && !request.includes('"Вода прогона"'),
+    `«${heading}»; запрос ${request.length} знаков`,
+  )
+  check(
+    'ответ ИИ: сводка «Изменится: 1 блюдо», незнакомое и кривое названы; загружен — «Чай» перестал быть «не известны» — Р-79',
+    has(plan, 'Изменится: 1 блюдо') &&
+      !has(plan, 'Добавится') &&
+      has(plan, 'Чай прогона с лимоном: такого блюда в справочнике нет') &&
+      has(plan, 'БОРЩ: ккал на 100 г «много» — не число') &&
+      has(done, 'Дописано: 1 блюдо') &&
+      !rest?.includes('Чай прогона'),
+    `${line(plan, 'Изменится')}; ${line(done, 'Дописано')}; осталось ${JSON.stringify(rest)}`,
+  )
+  check(
+    'блок «Заполнить с ИИ» со сводкой на 320 и 360: всё на месте, касания от 44, вбок не листается — Р-79',
+    blockFit.every(({ seen }) => fits(seen)),
+    JSON.stringify(blockFit),
+  )
+
+  await act(`byText('button', 'Поменять норму калорий')?.click()`)
+  await sleep(300)
+  await act(`byText('button', 'Снять норму')?.click()`)
+  await sleep(800)
 }
 
 /**
@@ -1620,6 +1739,12 @@ async function demoScenario() {
     'демо: в «Блюдах» категории и блюда',
     ['Каши', 'Супы', 'Сладости', 'Напитки'].every((name) => has(dishes, name)) && has(dishes, 'Демо: данные выдуманные'),
     line(dishes, 'Каши'),
+  )
+  await unfold('Заполнить с ИИ')
+  check(
+    'демо: в «Заполнить с ИИ» поля для ответа нет — «В демо импорта нет» — Р-79',
+    has(await screen(), 'В демо импорта нет') && (await run(`document.querySelector('[name="fill-answer"]') === null`)) === true,
+    line(await screen(), 'В демо импорта нет'),
   )
 
   await go('/dishes?v=cafe')

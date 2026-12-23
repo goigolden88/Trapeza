@@ -168,15 +168,33 @@ export function planImport(text: string, data: Data, ctx: ImportContext): Plan {
 
   const known = new Set(importEntries().map((entry) => entry.spec.section))
   for (const section of Object.keys(sections)) {
-    if (known.has(section)) continue
-    results.push({
-      writes: {},
-      added: [],
-      skipped: 0,
-      issues: [{ section, title: `раздел «${section}»`, reason: 'такого раздела нет — пропущен целиком' }],
-    })
+    if (!known.has(section)) results.push(passedOver(section, 'такого раздела нет — пропущен целиком'))
   }
   return mergeResults(results)
+}
+
+/** Раздел, который не разбирается, — строкой отчёта, а не молча. */
+function passedOver(section: string, reason: string): Plan {
+  return { writes: {}, added: [], skipped: 0, issues: [{ section, title: `раздел «${section}»`, reason }] }
+}
+
+/**
+ * План «Заполнить с ИИ» (Р-79): тот же разбор блюд, что у импорта, но новых
+ * блюд не заводит, а других разделов не читает.
+ */
+export function planFill(text: string, data: Data, ctx: ImportContext): Plan {
+  return mergeResults(
+    Object.entries(importing.readImportFile(text)).map(([section, raw]) =>
+      section === dishesImportSpec.section
+        ? importDishes(raw, data, ctx, { onlyKnown: true })
+        : passedOver(section, 'здесь дописываются только блюда — пропущен целиком'),
+    ),
+  )
+}
+
+/** Запрос «Заполнить с ИИ»: правила импорта, один раздел `dishes` и список блюд — `fillRequest`. */
+export function fillPrompt(request: string, day: DateStr): string {
+  return `${importing.buildPrompt([dishesImportSpec], day)}\n${request}\n`
 }
 
 /** Промпт для ИИ — из описаний всех разделов, в порядке таблицы. */

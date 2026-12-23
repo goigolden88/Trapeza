@@ -250,17 +250,20 @@ const FILLED: readonly { label: string; plural?: boolean; keys: readonly (keyof 
 ]
 
 /** Поле заполнено. Состав `[]` — «не готовится дома» — тоже заполнен (Р-66). */
-function filledIn(dish: Dish, key: keyof DishFields): boolean {
+function filledIn(dish: DishFields, key: keyof DishFields): boolean {
   const value = dish[key]
   return typeof value === 'string' ? value.trim() !== '' : value !== undefined
 }
 
-function copyField<K extends keyof DishFields>(to: Dish, from: Dish, key: K): void {
+function copyField<K extends keyof DishFields>(to: DishFields, from: DishFields, key: K): void {
   to[key] = from[key]
 }
 
-/** Блюдо, где пустое взято у `from`, и что именно взято. Своё не трогается. */
-function fillFrom(dish: Dish, from: Dish): { dish: Dish; filled: (typeof FILLED)[number][] } {
+/**
+ * Блюдо, где пустое взято у `from`, и что именно взято. Своё не трогается.
+ * `from` — другое блюдо при слиянии или поля из файла импорта (Р-79).
+ */
+export function fillFrom(dish: Dish, from: DishFields): { dish: Dish; filled: (typeof FILLED)[number][] } {
   const next = { ...dish }
   const filled = FILLED.filter(
     ({ keys }) => !keys.some((key) => filledIn(dish, key)) && keys.some((key) => filledIn(from, key)),

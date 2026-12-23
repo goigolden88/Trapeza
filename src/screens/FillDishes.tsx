@@ -1,0 +1,142 @@
+import { useState } from 'react'
+import { db } from '../app/core.ts'
+import {
+  chosenParts,
+  FILL_PARTS,
+  fillBatch,
+  fillGaps,
+  fillGapsText,
+  fillRequest,
+  type FillPart,
+} from '../modules/food/fill.ts'
+import { FORMS } from '../modules/food/labels.ts'
+import type { Food } from '../modules/food/useFood.ts'
+import { fillPrompt, planFill } from '../registry.ts'
+import { plural, today } from '../shared/core/dates.ts'
+import { countsText } from '../shared/core/importing.ts'
+import { ImportRecords, ImportSummary } from '../shared/screens/ImportRecords.tsx'
+import { copyText } from '../shared/ui/deliver.ts'
+import { Fold } from '../shared/ui/Fold.tsx'
+
+/**
+ * «Заполнить с ИИ» на вкладке «Блюда» (Р-79): список блюд, которым чего-то
+ * не хватает, — в буфер, ответ ИИ — в поле, дальше обычная сводка импорта.
+ * Текст носит человек: само приложение ИИ не зовёт. Кого спросить и какими
+ * словами — `modules/food/fill.ts`; хватает всем и всего — блока нет.
+ */
+export function FillDishes({ data }: { data: Food['data'] }) {
+  /** Что дописать; null — человек ещё не выбирал. */
+  const [picked, setPicked] = useState<FillPart[] | null>(null)
+  const [copied, setCopied] = useState('')
+  const [text, setText] = useState('')
+  // Номер разбора — ключ сводки: тот же текст разбирается заново по свежей базе.
+  const [source, setSource] = useState<{ text: string; round: number } | null>(null)
+  const [note, setNote] = useState('')
+
+  const gaps = fillGaps(data)
+  // Блок ушёл с последним дописанным блюдом, а что вышло — сказать надо.
+  if (gaps.length === 0) return note ? <p className="muted">{note}</p> : null
+
+  const parts = chosenParts(picked, gaps)
+  const { dishes, rest } = fillBatch(data, parts)
+  const prompt = fillPrompt(fillRequest(dishes, parts, data.categories), today())
+
+  function toggle(part: FillPart) {
+    setCopied('')
+    setPicked(parts.includes(part) ? parts.filter((each) => each !== part) : [...parts, part])
+  }
+
+  async function copy() {
+    setNote('')
+    setCopied(
+      (await copyText(prompt))
+        ? 'Скопировано — вставьте в беседу с ИИ, а его ответ — в поле ниже.'
+        : 'Скопировать не вышло — откройте текст ниже и выделите его вручную.',
+    )
+  }
+
+  return (
+    <Fold id="dishes:fill" title="Заполнить с ИИ" summary={fillGapsText(gaps)} folded>
+      <div className="import">
+        <p className="muted">
+          Приложение собирает список блюд и чего у каждого не хватает, вы вставляете его в беседу с ИИ, а ответ — сюда.
+          Дописывается только пустое, калории — оценка.
+        </p>
+        <div className="chips fill-parts" role="group" aria-label="Что дописать">
+          {FILL_PARTS.filter(({ part }) => gaps.some((gap) => gap.part === part)).map(({ part, label }) => (
+            <button
+              key={part}
+              type="button"
+              className={parts.includes(part) ? 'chip chip--on' : 'chip'}
+              aria-pressed={parts.includes(part)}
+              onClick={() => toggle(part)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="muted">
+          {dishes.length === 0
+            ? 'Отметьте, что дописать.'
+            : `В списке ${dishes.length} ${plural(dishes.length, FORMS.dish)}${rest > 0 ? `, ещё ${rest} — следующим заходом` : ''}. Первыми — те, что ели чаще.`}
+        </p>
+        <div className="row row--wrap">
+          <button type="button" className="btn" disabled={dishes.length === 0} onClick={() => void copy()}>
+            Скопировать для ИИ
+          </button>
+        </div>
+        {copied && <p className="muted">{copied}</p>}
+        {dishes.length > 0 && (
+          <Fold id="dishes:fill:prompt" title="Показать текст" sub folded>
+            <pre className="prompt">{prompt}</pre>
+          </Fold>
+        )}
+
+        {db.demo ? (
+          // Своих слов нет: в демо экран ядра говорит, что импорта здесь нет, и больше ничего (Я-44 «FamilyCore»).
+          <ImportRecords planImport={planFill} importPrompt={() => prompt} intro={null} onChanged={async () => {}} />
+        ) : (
+          <>
+            <textarea
+              className="import__text"
+              name="fill-answer"
+              rows={3}
+              value={text}
+              placeholder="Вставьте сюда ответ ИИ"
+              aria-label="Ответ ИИ"
+              onChange={(event) => setText(event.target.value)}
+            />
+            <div className="row row--wrap">
+              <button
+                type="button"
+                className="btn"
+                disabled={!text.trim()}
+                onClick={() => {
+                  setNote('')
+                  setSource((was) => ({ text, round: (was?.round ?? 0) + 1 }))
+                }}
+              >
+                Разобрать
+              </button>
+            </div>
+            {source && (
+              <ImportSummary
+                key={source.round}
+                text={source.text}
+                planImport={planFill}
+                onApplied={(plan) => {
+                  setNote(`Дописано: ${countsText(plan.changed ?? [])}.`)
+                  setSource(null)
+                  setText('')
+                  setCopied('')
+                }}
+                onCancel={() => setSource(null)}
+              />
+            )}
+          </>
+        )}
+        {note && <p className="muted">{note}</p>}
+      </div>
+    </Fold>
+  )
+}
