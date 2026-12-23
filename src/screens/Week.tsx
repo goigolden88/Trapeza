@@ -283,7 +283,7 @@ function NormRow({
   onMove: (step: -1 | 1) => void
   onEdit: () => void
 }) {
-  const check = checkWeek(norm, index, monday)
+  const check = checkWeek(norm, index, monday, today)
   const history = normHistory(norm, index, monday, today)
   const bars = history.weeks.slice(-NORM_BARS_WEEKS)
   const categories = norm.categoryIds.map((id) => names.get(id) ?? 'категория удалена').join(', ')

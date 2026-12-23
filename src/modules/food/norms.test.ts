@@ -21,6 +21,8 @@ import {
 const at = '2026-09-17T10:00:00.000Z'
 // Понедельник: неделя 2–8 февраля 2026.
 const MON = '2026-02-02'
+// Сегодня, когда неделя давно закончилась.
+const LATER = '2026-09-17'
 
 const dishes = new Map<string, Dish>(
   (
@@ -85,14 +87,57 @@ describe('итог недели — Р-24', () => {
       eaten(addDays(MON, 3), 'Торт', { deleted: true }),
       eaten('кривая', 'Торт'),
     ]
-    const check = checkWeek(norm({ maxDays: 4 }), indexDays(intake, dishes), addDays(MON, 5))
+    const check = checkWeek(norm({ maxDays: 4 }), indexDays(intake, dishes), addDays(MON, 5), LATER)
     expect(check).toEqual({ week: { from: MON, to: addDays(MON, 6) }, days: 2, unknown: 4, verdict: 'open' })
   })
 
   it('категория блюда в архиве считается: записи настоящие (Р-25)', () => {
     const archived = new Map(dishes)
     archived.set('dish:Торт', { id: 'dish:Торт', updatedAt: at, name: 'Торт', categoryId: 'cat:Сладости', archived: true })
-    expect(checkWeek(norm(), indexDays([eaten(MON, 'Торт')], archived), MON).days).toBe(1)
+    expect(checkWeek(norm(), indexDays([eaten(MON, 'Торт')], archived), MON, LATER).days).toBe(1)
+  })
+})
+
+describe('сегодня не кончилось — Р-74', () => {
+  const SUN = addDays(MON, 6)
+  const limit = norm({ maxDays: 4 })
+  const porridge = norm({ id: 'n2', name: 'Каши', categoryIds: ['cat:Каши'], minDays: 7 })
+  const check = (rule: Norm, intake: Intake[], today: DateStr) => checkWeek(rule, indexDays(intake, dishes), today, today)
+
+  /** Неделя с понедельника: сладкое — в днях `sweet` (с нуля), в остальных до `last` — каша. */
+  const days = (sweet: number[], last: number) =>
+    Array.from({ length: last + 1 }, (_, index) => eaten(addDays(MON, index), sweet.includes(index) ? 'Торт' : 'Гречка'))
+
+  it('«не больше 4»: четыре дня есть, воскресенье, утром каша — не ясна; пятый — провалена сразу', () => {
+    const morning = days([0, 2, 4, 5], 6)
+    expect(check(limit, morning, SUN)).toMatchObject({ days: 4, unknown: 1, verdict: 'open' })
+    expect(check(limit, [...morning, eaten(SUN, 'Торт')], SUN)).toMatchObject({ days: 5, unknown: 0, verdict: 'failed' })
+  })
+
+  it('до предела хватает запаса и с сегодняшним днём — выполнена и держится', () => {
+    const morning = days([0, 2, 4], 6)
+    expect(check(limit, morning, SUN)).toMatchObject({ days: 3, unknown: 1, verdict: 'met' })
+    expect(check(limit, [...morning, eaten(SUN, 'Торт')], SUN)).toMatchObject({ days: 4, unknown: 0, verdict: 'met' })
+  })
+
+  it('«не меньше 7»: понедельник, утром не то — не ясна, а не провалена', () => {
+    expect(check(porridge, [eaten(MON, 'Торт')], MON)).toMatchObject({ days: 0, unknown: 7, verdict: 'open' })
+  })
+
+  it('категория уже была сегодня — день в счёте сразу; набралось — выполнена', () => {
+    expect(check(porridge, [eaten(MON, 'Торт'), eaten(MON, 'Гречка')], MON)).toMatchObject({ days: 1, unknown: 6, verdict: 'open' })
+    expect(check(porridge, days([], 6), SUN)).toMatchObject({ days: 7, unknown: 0, verdict: 'met' })
+  })
+
+  it('вчерашний день с любой записью — учтён, хоть в нём один завтрак', () => {
+    const tuesday = addDays(MON, 1)
+    expect(check(porridge, [eaten(MON, 'Торт')], tuesday)).toMatchObject({ days: 0, unknown: 6, verdict: 'failed' })
+  })
+
+  it('сегодня — настоящее, а не показанный день: закончившаяся неделя — как была', () => {
+    const index = indexDays(days([0, 2, 4, 5], 6), dishes)
+    expect(checkWeek(limit, index, SUN, addDays(SUN, 1))).toMatchObject({ days: 4, unknown: 0, verdict: 'met' })
+    expect(checkWeek(limit, index, MON, SUN)).toMatchObject({ days: 4, unknown: 1, verdict: 'open' })
   })
 })
 
@@ -171,21 +216,36 @@ describe('отклик после записи — Р-25', () => {
 
   it('задетые — нормы с категорией блюда; день уже в счёте — сказано', () => {
     const before = [eaten(MON, 'Торт'), eaten(addDays(MON, 1), 'Гречка')]
-    const first = touchedNorms(norms, before, dishes, eaten(addDays(MON, 1), 'Лимонад'))
+    const first = touchedNorms(norms, before, dishes, eaten(addDays(MON, 1), 'Лимонад'), LATER)
     expect(first.map((each) => [each.norm.id, each.check.days, each.already])).toEqual([['n1', 2, false]])
-    const again = touchedNorms(norms, before, dishes, eaten(MON, 'Лимонад'))
+    const again = touchedNorms(norms, before, dishes, eaten(MON, 'Лимонад'), LATER)
     expect(again.map((each) => [each.norm.id, each.check.days, each.already])).toEqual([['n1', 1, true]])
-    expect(touchedNorms(norms, before, dishes, eaten(MON, 'Сырок'))).toEqual([])
+    expect(touchedNorms(norms, before, dishes, eaten(MON, 'Сырок'), LATER)).toEqual([])
+  })
+
+  it('сегодняшняя запись закрывает для нормы день, вчерашняя — нет: сегодня ещё впереди — Р-74', () => {
+    const today = addDays(MON, 6)
+    const yesterday = addDays(MON, 5)
+    const before = [
+      ...[0, 1, 2].map((day) => eaten(addDays(MON, day), 'Торт')),
+      ...[3, 4, 5, 6].map((day) => eaten(addDays(MON, day), 'Гречка')),
+    ]
+    const verdict = (date: DateStr) => {
+      const [touch] = touchedNorms(norms, before, dishes, eaten(date, 'Торт'), today)
+      return touch && [touch.check.days, touch.check.verdict, touchText(touch)]
+    }
+    expect(verdict(today)).toEqual([4, 'met', 'Сладкое: 4 дня при пределе 4 ✓'])
+    expect(verdict(yesterday)).toEqual([4, 'open', 'Сладкое: 4 дня при пределе 4'])
   })
 
   it('прибавка порции к той же записи — тот же id, день уже в счёте', () => {
     const cake = eaten(MON, 'Торт')
-    const touch = touchedNorms(norms, [cake], dishes, { ...cake, portions: 2 })
+    const touch = touchedNorms(norms, [cake], dishes, { ...cake, portions: 2 }, LATER)
     expect(touch.map((each) => [each.check.days, each.already])).toEqual([[1, true]])
   })
 
   it('строка — без оценки', () => {
-    const [touch] = touchedNorms(norms, [eaten(MON, 'Торт')], dishes, eaten(MON, 'Лимонад'))
+    const [touch] = touchedNorms(norms, [eaten(MON, 'Торт')], dishes, eaten(MON, 'Лимонад'), LATER)
     expect(touch && touchText(touch)).toBe('Сладкое: 1 день при пределе 4 — день уже в счёте')
   })
 })

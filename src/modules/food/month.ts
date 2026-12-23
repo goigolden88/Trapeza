@@ -82,7 +82,7 @@ function monthNorm(norm: Norm, index: DayIndex, weeks: readonly Period[], today:
       line.before += 1
       continue
     }
-    const check = checkWeek(norm, index, week.from)
+    const check = checkWeek(norm, index, week.from, today)
     const going = week.to >= today
     if (!going && check.unknown === WEEK_DAYS) line.empty += 1
     else if (check.verdict === 'open') {
