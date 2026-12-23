@@ -2827,20 +2827,21 @@ async function weekScenario() {
     thisMonth?.hash === `#/week?w=2026-02-16&m=${localMonth()}` && thisMonth.next === true && thisMonth.title !== '',
     JSON.stringify(thisMonth),
   )
-  // Февраль — недели с воскресеньем в нём: 26 января – 22 февраля. Неделя
-  // 23 февраля – 1 марта — мартовская.
+  // Дни февраля — по календарю, нормы — неделями с воскресеньем в нём:
+  // 26 января – 22 февраля; неделя 23 февраля – 1 марта — мартовская (Р-72).
   await go('/week?w=2026-02-16&m=2026-02')
   await unfoldAll()
   const february = (await screen()).replace(/ /g, ' ')
   check(
-    '«Месяц» — недели месяца, учёт с основанием, норма числом недель — Р-61',
+    '«Месяц» — дни по календарю, учёт с основанием, норма числом недель, недели названы — Р-61, Р-72',
     has(february, 'Февраль 2026') &&
+      /(?:^|\n)1–28 февраля 2026(?:\n|$)/.test(february) &&
       has(february, 'Недели 26 января – 22 февраля 2026') &&
       !has(february, '· идёт') &&
       /Учёт в \d+ (дне|днях) из 28/.test(february) &&
       /(?:^|\n)Сладкое: выполнена в \d+ (неделе|неделях) из \d+/.test(february) &&
       has(february, 'ккал в день — за'),
-    `${line(february, 'Недели')}; ${line(february, 'Учёт в')}; ${line(february, 'Сладкое:')}; ${line(february, 'ккал в день')}`,
+    `${line(february, '1–28')}; ${line(february, 'Недели')}; ${line(february, 'Учёт в')}; ${line(february, 'Сладкое:')}; ${line(february, 'ккал в день')}`,
   )
   await go('/week?w=2026-02-16&m=2025-06')
   const emptyMonth = await screen()

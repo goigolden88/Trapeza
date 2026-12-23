@@ -1,31 +1,32 @@
 /**
- * Итог месяца на экране «Неделя» и в срезе (Р-61): сводка недель месяца на
- * тех же расчётах — `weekSummary` и `checkWeek`, второго счёта нет. Нормы —
- * числом недель: правила недельные (Р-01).
+ * Итог месяца на экране «Неделя» и в срезе — один расчёт (Р-61, Р-72). Дни
+ * учёта, записи и ккал — по календарю, с первого числа по последнее. Нормы —
+ * числом недель, той же `checkWeek`: правила недельные (Р-01).
  *
- * Неделя — в месяце своего воскресенья (`weeksEndingIn` ядра, как в «Делу
- * Время», их Р-55): каждая попадает ровно в один месяц, и к концу месяца все
- * его недели закончились.
+ * Неделя для норм — в месяце своего воскресенья (`weeksEndingIn` ядра, как
+ * в «Делу Время», их Р-55): каждая попадает ровно в один месяц, и к концу
+ * месяца все его недели закончились.
  *
  * Чистые функции, без React и без базы.
  */
 
 import {
   formatDateLong,
+  inPeriod,
   isDateStr,
   isMonthStr,
   monthOf,
   monthPeriod,
+  periodDays,
   plural,
   weeksEndingIn,
   type DateStr,
   type MonthStr,
   type Period,
 } from '../../shared/core/dates.ts'
-import type { Category, Dish, Intake, Norm } from '../../app/model.ts'
-import type { KcalSum } from './kcal.ts'
+import type { Dish, Intake, Norm } from '../../app/model.ts'
+import { sumKcal, type KcalSum } from './kcal.ts'
 import { activeNorms, checkWeek, mondayFrom, WEEK_DAYS, type DayIndex } from './norms.ts'
-import { weekSummary } from './week.ts'
 
 /** Какой месяц показать. Кривой, пустой или будущий — текущий, как неделя. */
 export function viewedMonth(param: string | null, today: DateStr): MonthStr {
@@ -53,18 +54,19 @@ export type MonthNorm = {
 
 export type MonthSummary = {
   month: MonthStr
-  /** Недели месяца по порядку, и ещё не начавшиеся. */
+  /** Недели норм — с воскресеньем в месяце, по порядку, и ещё не начавшиеся. */
   weeks: Period[]
-  /** С понедельника первой недели по воскресенье последней. */
+  /** Охват недель норм: с понедельника первой по воскресенье последней. */
   span: Period
-  /** Дней во всех неделях месяца. */
+  /** Дней в месяце. */
   days: number
-  /** Одна из недель месяца идёт сегодня. */
+  /** Сегодня — в этом месяце. */
   current: boolean
+  /** Живых записей с первого числа по последнее. */
   records: number
   /** Дней учёта — с хоть одной записью (Р-24). */
   logged: number
-  /** Сколько дней недель месяца наступило. */
+  /** Сколько дней месяца наступило. */
   elapsed: number
   kcal: KcalSum
   norms: MonthNorm[]
@@ -94,54 +96,37 @@ function monthNorm(norm: Norm, index: DayIndex, weeks: readonly Period[], today:
   return line
 }
 
-/** Недели месяца и их охват — с понедельника первой по воскресенье последней. */
-export function monthWeeks(month: MonthStr): { weeks: Period[]; span: Period } {
+/** Недели норм месяца и их охват — с понедельника первой по воскресенье последней. */
+function monthWeeks(month: MonthStr): { weeks: Period[]; span: Period } {
   const weeks = weeksEndingIn(monthPeriod(month))
   const first = weeks[0]
   const last = weeks[weeks.length - 1]
   return { weeks, span: first && last ? { from: first.from, to: last.to } : monthPeriod(month) }
 }
 
-/** Идёт ли сегодня одна из недель месяца. */
-export function monthGoing(weeks: readonly Period[], today: DateStr): boolean {
-  return weeks.some((week) => week.from <= today && today <= week.to)
-}
-
-/** Итог месяца `month` на день `today`: недели, ещё не начавшиеся, пусты. */
+/** Итог месяца `month` на день `today`: дни — по календарю, нормы — неделями (Р-72). */
 export function monthSummary(
   intake: readonly Intake[],
   dishes: ReadonlyMap<string, Dish>,
-  categories: readonly Category[],
   norms: readonly Norm[],
   index: DayIndex,
   month: MonthStr,
   today: DateStr,
 ): MonthSummary {
+  const period = monthPeriod(month)
   const { weeks, span } = monthWeeks(month)
-  const kcal: KcalSum = { kcal: 0, counted: 0, total: 0 }
-  let records = 0
-  let logged = 0
-  let elapsed = 0
-  for (const week of weeks) {
-    if (week.from > today) break
-    const summary = weekSummary(intake, dishes, categories, week.from, today)
-    records += summary.records
-    logged += summary.logged
-    elapsed += summary.elapsed
-    kcal.kcal += summary.kcal.kcal
-    kcal.counted += summary.kcal.counted
-    kcal.total += summary.kcal.total
-  }
+  const records = intake.filter((record) => !record.deleted && inPeriod(record.date, period))
+  const days = periodDays(period)
   return {
     month,
     weeks,
     span,
-    days: weeks.length * WEEK_DAYS,
-    current: monthGoing(weeks, today),
-    records,
-    logged,
-    elapsed,
-    kcal,
+    days: days.length,
+    current: inPeriod(today, period),
+    records: records.length,
+    logged: new Set(records.map((record) => record.date)).size,
+    elapsed: days.filter((date) => date <= today).length,
+    kcal: sumKcal(records, dishes),
     norms: activeNorms(norms).map((norm) => monthNorm(norm, index, weeks, today)),
   }
 }
