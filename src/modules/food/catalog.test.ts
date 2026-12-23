@@ -6,7 +6,9 @@ import {
   archivedCategories,
   createCategory,
   createDish,
+  createDishFromSearch,
   dishGroups,
+  dishMoveNote,
   moveCategory,
   planSize,
   reconcilePlan,
@@ -15,6 +17,7 @@ import {
   restoreCategory,
   type CatalogData,
 } from './catalog.ts'
+import { intakeKcal } from './kcal.ts'
 import { cleanName, idFor, nameProblem, normName, sameName } from './names.ts'
 
 const at = '2026-09-16T10:00:00.000Z'
@@ -221,20 +224,125 @@ describe('удаление с переносом — Р-12', () => {
   })
 })
 
+describe('перенос дополняет пустое — Р-73', () => {
+  const ingredients = [{ product: 'Свёкла', amount: 100, unit: 'g' as const }]
+  const full = dish('Борщ', { categoryId: 'cat:супы', portionGrams: 350, kcal100: 50, recipe: 'Порций: 4', ingredients })
+  /** Остающееся блюдо из плана; не менялось — нет. */
+  const kept = (from: Dish, to: Dish) =>
+    removeDishPlan(data({ dishes: [from, to] }), from.id, to.id)?.dishes.find((each) => each.id === to.id)
+
+  it('пустое блюдо получает всё, сливаемое уходит надгробием, запись не теряет калорий', () => {
+    const empty = dish('Щи')
+    const plan = removeDishPlan(data({ dishes: [full, empty], intake: [intake('i1', full.id)] }), full.id, empty.id)
+    const target = { ...full, id: empty.id, name: 'Щи' }
+    expect(plan?.dishes).toEqual([{ ...full, deleted: true, movedTo: empty.id }, target])
+    expect(intakeKcal(plan!.intake[0]!, plan!.dishes[1])).toBe(175)
+  })
+
+  it.each([
+    ['категория', { categoryId: 'cat:каши' }],
+    ['порция', { portionGrams: 200 }],
+    ['рецепт', { recipe: 'Свой рецепт' }],
+    ['состав', { ingredients: [{ product: 'Капуста' }] }],
+    ['пустой состав — «не готовится дома»', { ingredients: [] }],
+  ] satisfies [string, Partial<Dish>][])('%s: своё не трогается, остальное дополняется', (_, own) => {
+    expect(kept(full, dish('Щи', own))).toEqual({ ...full, id: 'dish:щи', name: 'Щи', ...own })
+  })
+
+  it('калории — парой: есть хоть одно из двух — второе не берётся', () => {
+    const both = { ...full, kcalPortion: 180 }
+    expect(kept(both, dish('Щи'))).toMatchObject({ kcal100: 50, kcalPortion: 180 })
+    const portion = kept(both, dish('Щи', { kcalPortion: 90 }))
+    expect(portion?.kcalPortion).toBe(90)
+    expect(portion).not.toHaveProperty('kcal100')
+    const hundred = kept(both, dish('Щи', { kcal100: 0 }))
+    expect(hundred?.kcal100).toBe(0)
+    expect(hundred).not.toHaveProperty('kcalPortion')
+  })
+
+  it('состав `[]` сливаемого — заполнен и переходит; пустая строка рецепта — пусто', () => {
+    expect(kept(dish('Шаурма', { ingredients: [] }), dish('Щи'))?.ingredients).toEqual([])
+    expect(kept(full, dish('Щи', { recipe: ' ' }))?.recipe).toBe('Порций: 4')
+  })
+
+  it('архив не переходит; дополнять нечем — в плане только надгробие', () => {
+    expect(kept({ ...full, archived: true }, dish('Щи'))).not.toHaveProperty('archived')
+    expect(kept(dish('Борщ', { archived: true }), dish('Щи'))).toBeUndefined()
+    expect(kept(full, { ...full, id: 'dish:щи', name: 'Щи' })).toBeUndefined()
+  })
+})
+
+describe('строка под «куда перенести» — Р-73', () => {
+  const borsch = dish('Борщ', { portionGrams: 300, kcal100: 50, recipe: 'Порций: 4', ingredients: [] })
+  const note = (to: Dish, from: Dish = borsch, records: Intake[] = [intake('i1', from.id)]) =>
+    dishMoveNote(data({ dishes: [from, to], intake: records }), from.id, to.id)
+
+  it('перечисляет, что перейдёт, — в порядке полей', () => {
+    expect(note(dish('Щи', { portionGrams: 300, kcal100: 50 }))).toBe('В «Щи» перейдут рецепт и состав — там пусто.')
+    expect(note(dish('Щи'))).toBe('В «Щи» перейдут порция, калории, рецепт и состав — там пусто.')
+  })
+
+  it('одно поле — «перейдёт», одни калории — «перейдут»', () => {
+    expect(note(dish('Щи', { portionGrams: 300, kcal100: 50, ingredients: [] }))).toBe('В «Щи» перейдёт рецепт — там пусто.')
+    expect(note(dish('Чай'), dish('Кофе', { kcalPortion: 60 }))).toBe('В «Чай» перейдут калории — там пусто.')
+  })
+
+  it('записи посчитаются иначе — сказано; только по переезжающим живым', () => {
+    const other = dish('Щи', { ...borsch, id: 'dish:щи', name: 'Щи', kcal100: 40 })
+    expect(note(other)).toBe('Калории прошлых записей — по блюду «Щи».')
+    expect(note(other, borsch, [intake('i1', borsch.id, { deleted: true }), intake('i2', other.id)])).toBe('')
+    expect(note(dish('Щи', { portionGrams: 300, kcal100: 40 }))).toBe(
+      'В «Щи» перейдут рецепт и состав — там пусто. Калории прошлых записей — по блюду «Щи».',
+    )
+  })
+
+  it('переходить нечему, блюдо не выбрано или то же самое — строки нет', () => {
+    expect(note({ ...borsch, id: 'dish:щи', name: 'Щи' })).toBe('')
+    expect(dishMoveNote(data({ dishes: [borsch] }), borsch.id, '')).toBe('')
+    expect(dishMoveNote(data({ dishes: [borsch] }), borsch.id, borsch.id)).toBe('')
+  })
+})
+
+describe('новое блюдо из поиска — Р-73', () => {
+  it('id — название с хвостом: двойник с сервера не затрётся по id', () => {
+    const created = createDishFromSearch([], ' Борщ ', '01J')
+    expect(created).toMatchObject({ id: 'dish:борщ:01J', name: 'Борщ' })
+    expect(Object.keys(created).sort()).toEqual(['id', 'name', 'updatedAt'])
+  })
+
+  it('надгробие с этим названием оживает с прежним id — и свой, и с хвостом; чужое — нет', () => {
+    const base = dish('Борщ', { deleted: true, movedTo: 'dish:щи', recipe: 'Старый' })
+    const tail = dish('борщ', { id: 'dish:борщ:01A', deleted: true })
+    const revived = createDishFromSearch([tail, base], 'Борщ', '01J')
+    expect(revived).toMatchObject({ id: 'dish:борщ', name: 'Борщ' })
+    expect(revived).not.toHaveProperty('deleted')
+    expect(revived).not.toHaveProperty('movedTo')
+    expect(createDishFromSearch([tail], 'Борщ', '01J').id).toBe('dish:борщ:01A')
+    expect(createDishFromSearch([dish('Щи', { deleted: true })], 'Борщ', '01J').id).toBe('dish:борщ:01J')
+  })
+
+  it('пустой «Борщ» из поиска и полный с сервера: остаётся один, полный, запись дня — у него', () => {
+    const full = dish('Борщ', { portionGrams: 350, kcal100: 50, recipe: 'Порций: 4' })
+    const fresh = { ...createDishFromSearch([], 'борщ', '01J'), updatedAt: later }
+    const plan = reconcilePlan(data({ dishes: [fresh, full], intake: [intake('i1', fresh.id)] }))
+    expect(plan.dishes).toEqual([{ ...fresh, deleted: true, movedTo: full.id }])
+    expect(plan.intake).toEqual([intake('i1', full.id)])
+  })
+})
+
 describe('слияние одноимённых — Р-12', () => {
   it('ничего одноимённого и надгробий с переносом — план пуст', () => {
     const plan = reconcilePlan(data({ categories: [cat('Супы')], dishes: [dish('Борщ')], intake: [intake('i1', 'dish:борщ')] }))
     expect(planSize(plan)).toBe(0)
   })
 
-  it('два «Борща» с двух устройств: остаётся id из названия, содержимое — поздней правки, записи переходят', () => {
+  it('два «Борща» с двух устройств: остаётся id из названия, содержимое — поздней правки, чего в ней нет — от ранней, записи переходят', () => {
     const phone = dish('Борщ', { kcal100: 50, portionGrams: 300 })
     const desktop = dish('борщ ', { id: 'dish:борщ:01J', updatedAt: later, kcal100: 60, categoryId: 'cat:супы' })
     const record = intake('i1', desktop.id)
     const plan = reconcilePlan(data({ categories: [cat('Супы')], dishes: [phone, desktop], intake: [record] }))
 
-    expect(plan.dishes).toContainEqual({ ...phone, name: 'борщ ', kcal100: 60, categoryId: 'cat:супы', portionGrams: undefined })
-    expect(plan.dishes.find((each) => each.id === phone.id)).not.toHaveProperty('portionGrams')
+    expect(plan.dishes).toContainEqual({ ...phone, name: 'борщ ', kcal100: 60, categoryId: 'cat:супы', portionGrams: 300 })
     expect(plan.dishes).toContainEqual({ ...desktop, deleted: true, movedTo: phone.id })
     expect(plan.intake).toEqual([{ ...record, dishId: phone.id }])
   })
@@ -353,5 +461,67 @@ describe('слияние одноимённых — Р-12', () => {
     const b = dish('шаурма', { id: 'dish:шаурма:01', updatedAt: later, ingredients: [] })
     const plan = reconcilePlan(data({ dishes: [a, b] }))
     expect(plan.dishes.find((each) => each.id === a.id)?.ingredients).toEqual([])
+  })
+})
+
+describe('одноимённые: пустое дополняется из заполненного — Р-73', () => {
+  const latest = '2026-09-16T12:00:00.000Z'
+  const ingredients = [{ product: 'Свёкла', amount: 100, unit: 'g' as const }]
+  const full = dish('Борщ', { categoryId: 'cat:супы', portionGrams: 350, kcal100: 50, recipe: 'Порций: 4', ingredients })
+
+  /** План применён: что лежит в базе после прохода. */
+  const applied = (dishes: Dish[]) => {
+    const written = new Map(reconcilePlan(data({ dishes })).dishes.map((each) => [each.id, each]))
+    return dishes.map((each) => written.get(each.id) ?? each)
+  }
+  const live = (dishes: Dish[]) => applied(dishes).filter((each) => !each.deleted)
+
+  it('пустой поздний и полный ранний: всё на месте, название пустышки не побеждает', () => {
+    const empty = dish('борщ', { id: 'dish:борщ:01', updatedAt: later })
+    expect(live([full, empty])).toEqual([full])
+    // Остаётся id пустышки — содержимое всё равно полного.
+    const tail = { ...full, id: 'dish:борщ:02' }
+    expect(live([tail, empty])).toEqual([{ ...full, id: empty.id, updatedAt: later }])
+  })
+
+  it('трое: каждое поле — от самой поздней, где оно есть; порядок списка не важен; второй проход пуст', () => {
+    const middle = dish('БОРЩ', { id: 'dish:борщ:01', updatedAt: later, kcalPortion: 200, recipe: 'Порций: 6' })
+    const last = dish('борщ', { id: 'dish:борщ:02', updatedAt: latest, portionGrams: 300 })
+    const { kcal100: _, ...rest } = full
+    const expected = { ...rest, name: 'борщ', portionGrams: 300, kcalPortion: 200, recipe: 'Порций: 6' }
+    for (const list of [
+      [full, middle, last],
+      [last, middle, full],
+      [middle, last, full],
+    ]) {
+      expect(live(list)).toEqual([expected])
+      expect(planSize(reconcilePlan(data({ dishes: applied(list) })))).toBe(0)
+    }
+  })
+
+  it('правки в одно время: обратный порядок списка даёт то же', () => {
+    const a = dish('Борщ', { id: 'dish:борщ:01', recipe: 'Первый' })
+    const b = dish('борщ', { id: 'dish:борщ:02', recipe: 'Второй', portionGrams: 300 })
+    expect(live([a, b])).toEqual([{ ...a, portionGrams: 300 }])
+    expect(live([b, a])).toEqual(live([a, b]))
+  })
+
+  it('полный в архиве и пустой новый — содержимое переходит, в архив не уходит', () => {
+    const fresh = dish('борщ', { id: 'dish:борщ:01', updatedAt: later })
+    expect(live([{ ...full, archived: true }, fresh])).toEqual([full])
+  })
+
+  it('состав `[]` поздней правки не дополняется', () => {
+    const cafe = dish('борщ', { id: 'dish:борщ:01', updatedAt: later, ingredients: [] })
+    expect(live([full, cafe])[0]).toMatchObject({ name: 'борщ', ingredients: [], recipe: 'Порций: 4' })
+  })
+
+  it('все пустые — название поздней; категории сливаются как раньше, группа ранней не берётся', () => {
+    expect(live([dish('Борщ'), dish('борщ', { id: 'dish:борщ:01', updatedAt: later })])).toEqual([dish('борщ')])
+    const a = cat('Супы', { group: 'Первое' })
+    const b = cat('супы', { id: 'cat:супы:01', updatedAt: later })
+    const kept = reconcilePlan(data({ categories: [a, b] })).categories.find((each) => each.id === a.id)
+    expect(kept?.name).toBe('супы')
+    expect(kept).not.toHaveProperty('group')
   })
 })

@@ -13,6 +13,7 @@ import {
   createDish,
   dishesOf,
   dishGroups,
+  dishMoveNote,
   intakeUsing,
   moveCategory,
   removeCategoryPlan,
@@ -650,13 +651,16 @@ function DishEditor({
 
 /**
  * Удаление блюда: без записей — после подтверждения, с записями или
- * в шаблонах — только переносом в другое блюдо (Р-12).
+ * в шаблонах — только переносом в другое блюдо (Р-12). Чего у того нет,
+ * оно берёт у удаляемого (Р-73).
  */
 function RemoveDish({ dish, data, save }: { dish: Dish; data: Data; save: Save }) {
   const [moving, setMoving] = useState<string | null>(null)
   const used = intakeUsing(data.intake, dish.id)
   const needsMove = removeDishPlan(data, dish.id, null) === null
   const targets = activeDishes(data.dishes).filter((each) => each.id !== dish.id)
+  // Что станет с выбранным блюдом — до удаления: вернуть рецепт с экрана нельзя (Р-73).
+  const note = moving ? dishMoveNote(data, dish.id, moving) : ''
 
   function remove(moveTo: string | null) {
     if (needsMove && moveTo === null) {
@@ -680,19 +684,18 @@ function RemoveDish({ dish, data, save }: { dish: Dish; data: Data; save: Save }
             {used === 0 ? ' и он стоит в шаблонах' : ''}. Удалить можно, только перенеся их в другое блюдо — так же
             сливаются два одинаковых.
           </p>
-          <select
-            name="dish-move-target"
-            aria-label="Куда перенести записи"
-            value={moving}
-            onChange={(event) => setMoving(event.target.value)}
-          >
-            <option value="">— выберите блюдо —</option>
-            {targets.map((each) => (
-              <option key={each.id} value={each.id}>
-                {each.name}
-              </option>
-            ))}
-          </select>
+          <label className="field">
+            <span>Куда перенести записи</span>
+            <select name="dish-move-target" value={moving} onChange={(event) => setMoving(event.target.value)}>
+              <option value="">— выберите блюдо —</option>
+              {targets.map((each) => (
+                <option key={each.id} value={each.id}>
+                  {each.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {note && <p>{note}</p>}
           <div className="form__actions">
             <button type="button" className="btn" onClick={() => setMoving(null)}>
               Отмена
@@ -1042,19 +1045,17 @@ function RemoveCategory({ category, data, save }: { category: Category; data: Da
             {own === 0 ? ', и она стоит в нормах' : ''}. Удалить можно, только перенеся их в другую категорию — так же
             сливаются две одинаковые.
           </p>
-          <select
-            name="category-move-target"
-            aria-label="Куда перенести блюда"
-            value={moving}
-            onChange={(event) => setMoving(event.target.value)}
-          >
-            <option value="">— выберите категорию —</option>
-            {targets.map((each) => (
-              <option key={each.id} value={each.id}>
-                {each.name}
-              </option>
-            ))}
-          </select>
+          <label className="field">
+            <span>Куда перенести блюда</span>
+            <select name="category-move-target" value={moving} onChange={(event) => setMoving(event.target.value)}>
+              <option value="">— выберите категорию —</option>
+              {targets.map((each) => (
+                <option key={each.id} value={each.id}>
+                  {each.name}
+                </option>
+              ))}
+            </select>
+          </label>
           <div className="form__actions">
             <button type="button" className="btn" onClick={() => setMoving(null)}>
               Отмена

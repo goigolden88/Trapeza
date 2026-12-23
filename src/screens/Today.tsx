@@ -4,7 +4,7 @@ import { db } from '../app/core.ts'
 import { addDays, formatDate, formatDateLong, formatPeriod, nowIso, plural, weekPeriod, type DateStr } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import type { Category, Dish, Intake, Meal, Norm, Skip, Template } from '../app/model.ts'
-import { activeDishes, createDish } from '../modules/food/catalog.ts'
+import { activeDishes, createDishFromSearch } from '../modules/food/catalog.ts'
 import { clearMeal, dayMeals, tapDish, viewedDay } from '../modules/food/day.ts'
 import { amountText, intakeInput, readIntake, stepPortions, type IntakeInput } from '../modules/food/forms.ts'
 import { kcalText } from '../modules/food/kcal.ts'
@@ -1161,7 +1161,9 @@ function DishPicker({
   async function addAndTap() {
     if (offer === null) return
     const dish =
-      offer.kind === 'restore' ? { ...offer.dish, archived: false } : createDish([...dishes.values()], offer.name, ulid())
+      offer.kind === 'restore'
+        ? { ...offer.dish, archived: false }
+        : createDishFromSearch([...dishes.values()], offer.name, ulid())
     const record: Intake = { id: ulid(), updatedAt: nowIso(), date: day, meal, dishId: dish.id }
     const done = await save(async () => {
       await db.put('dishes', dish)

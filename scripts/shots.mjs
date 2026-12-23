@@ -79,6 +79,23 @@ const tap = (selector, text) => async () => {
   })()`)
 }
 
+/** Выбор в списке по надписи; нет такой — это ошибка. */
+const choose = (name, label) => async () => {
+  await run(`(() => {
+    const select = document.querySelector('[name="${name}"]')
+    const option = [...select.options].find((each) => each.textContent.trim() === ${JSON.stringify(label)})
+    if (!option) throw new Error('в списке ${name} нет ' + ${JSON.stringify(label)})
+    select.value = option.value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+}
+
+/** Поле под палец: подпись есть, высота — не ниже 44 px. */
+const fieldFits = (name) => `(() => {
+  const el = document.querySelector('[name="${name}"]')
+  return el?.closest('label.field') != null && el.getBoundingClientRect().height >= 44
+})()`
+
 /**
  * `title` — заголовок экрана: чужой адрес уводит на «Сегодня», и без него
  * снялся бы не тот экран. `ready` — признак, что данные уже нарисованы.
@@ -108,8 +125,32 @@ const SCREENS = [
       [tap('.cat__name', 'Борщ'), exists('.cat__body')],
     ],
   },
+  {
+    name: 'dishes-remove',
+    route: '/dishes',
+    title: 'Блюда',
+    ready: exists('.dish-group'),
+    // Борщ → Котлета: у неё нет рецепта и состава, а калорийность другая — видны обе фразы (Р-73).
+    steps: [
+      [tap('.fold__btn', 'Супы'), exists('.cat__name')],
+      [tap('.cat__name', 'Борщ'), exists('.cat__body')],
+      [tap('.cat__remove .btn--danger'), exists('[name="dish-move-target"]')],
+      [choose('dish-move-target', 'Котлета'), `${fieldFits('dish-move-target')} && /там пусто/.test(document.querySelector('.cat__remove').textContent)`],
+    ],
+  },
   { name: 'dishes-templates', route: '/dishes?v=templates', title: 'Блюда', ready: exists('.cat') },
   { name: 'dishes-categories', route: '/dishes?v=categories', title: 'Блюда', ready: exists('.cat') },
+  {
+    name: 'dishes-categories-remove',
+    route: '/dishes?v=categories',
+    title: 'Блюда',
+    ready: exists('.cat'),
+    steps: [
+      [tap('.cat__name', 'Супы'), exists('.cat__body')],
+      [tap('.cat__remove .btn--danger'), exists('[name="category-move-target"]')],
+      [choose('category-move-target', 'Каши'), fieldFits('category-move-target')],
+    ],
+  },
   { name: 'shopping', route: '/shopping', title: 'Покупки', ready: exists('.shop-item') },
   { name: 'feed', route: '/feed', title: 'Лента', ready: exists('.feed__row') },
   { name: 'settings', route: '/settings', title: 'Настройки', ready: exists('.fold__btn') },
