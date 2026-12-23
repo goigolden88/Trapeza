@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Dish, Ingredient, Intake, Unit } from '../../app/model.ts'
 import {
   arrangeLines,
+  assumedText,
   basisText,
   BIG_FROM,
   EMPTY_TEXT,
@@ -205,6 +206,44 @@ describe('расчёт', () => {
     expect(missingText(7)).toBe('7 блюд без состава — не в списке')
   })
 
+  it('граммы без веса порции — в счёте и с названием; с весом, без состава, «[]», вне окна и удалённые — нет', () => {
+    const soup = dish('Суп', [{ product: 'Картофель', amount: 100, unit: 'g' }])
+    const porridge = dish('Овсянка', [{ product: 'Овсяные хлопья', amount: 50, unit: 'g' }], { portionGrams: 250 })
+    const cafe = dish('Пицца', [])
+    const tea = dish('Чай')
+    const intake = [
+      eat('2026-11-16', soup.id, { grams: 400 }),
+      eat('2026-11-17', soup.id, { grams: 300 }),
+      eat('2026-11-18', BUCKWHEAT.id, { grams: 400 }),
+      eat('2026-11-18', BUCKWHEAT.id, { portions: 2 }),
+      eat('2026-11-19', porridge.id, { grams: 500 }),
+      eat('2026-11-19', cafe.id, { grams: 300 }),
+      eat('2026-11-19', tea.id, { grams: 200 }),
+      eat('2026-11-20', soup.id, { grams: 400, deleted: true }),
+      eat(TODAY, soup.id, { grams: 400 }),
+    ]
+    const list = shoppingList(intake, mapOf([soup, BUCKWHEAT, porridge, cafe, tea]), TODAY)
+    expect(list.assumed).toEqual({
+      records: 3,
+      dishes: [
+        { id: BUCKWHEAT.id, name: 'Гречка' },
+        { id: soup.id, name: 'Суп' },
+      ],
+    })
+    expect(assumedText(1)).toBe('1 запись в граммах без веса порции — посчитана одной порцией')
+    expect(assumedText(3)).toBe('3 записи в граммах без веса порции — посчитаны одной порцией')
+    expect(assumedText(5)).toBe('5 записей в граммах без веса порции — посчитаны одной порцией')
+  })
+
+  it('граммы без веса порции у слитого блюда — под живым; вес есть у живого — не названы', () => {
+    const live = dish('Борщ', [{ product: 'Свёкла', amount: 100, unit: 'g' }])
+    const merged = dish('борщ ', undefined, { id: 'dish:борщ-2', deleted: true, movedTo: live.id })
+    const intake = [eat('2026-11-16', merged.id, { grams: 400 })]
+    expect(shoppingList(intake, mapOf([live, merged]), TODAY).assumed).toEqual({ records: 1, dishes: [{ id: live.id, name: 'Борщ' }] })
+    const weighed = { ...live, portionGrams: 300 }
+    expect(shoppingList(intake, mapOf([weighed, merged]), TODAY).assumed).toEqual({ records: 0, dishes: [] })
+  })
+
   it('одинаковый продукт разным написанием — одна строка, написание самое частое', () => {
     const a = dish('Сырники', [{ product: 'Творог', amount: 100, unit: 'g', aisle: 'dairy' }])
     const b = dish('Запеканка', [{ product: 'творог', amount: 100, unit: 'g', aisle: 'dairy' }])
@@ -278,7 +317,7 @@ describe('расчёт', () => {
 
   it('записей нет — окна нет', () => {
     const list = shoppingList([], new Map(), TODAY)
-    expect(list).toEqual({ window: null, logged: 0, groups: [], home: [], notAtHome: 0, missing: [], windowDays: 0 })
+    expect(list).toEqual({ window: null, logged: 0, groups: [], home: [], notAtHome: 0, missing: [], assumed: { records: 0, dishes: [] }, windowDays: 0 })
     expect(EMPTY_TEXT).toBe('Полных недель с записями ещё нет — считать не из чего. Текущая неделя войдёт в счёт, когда закончится')
   })
 })

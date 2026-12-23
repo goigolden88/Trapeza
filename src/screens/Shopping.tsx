@@ -4,6 +4,7 @@ import { db } from '../app/core.ts'
 import { AISLE_NAMES } from '../modules/food/ingredients.ts'
 import {
   arrangeLines,
+  assumedText,
   basisText,
   BOUGHT_KEY,
   DEFAULT_SHOPPING_DAYS,
@@ -20,6 +21,7 @@ import {
   SHOPPING_PERIODS,
   shoppingList,
   shoppingText,
+  type MissingDish,
 } from '../modules/food/shopping.ts'
 import { useFood } from '../modules/food/useFood.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
@@ -27,6 +29,21 @@ import { useToday } from '../shared/ui/useToday.ts'
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : 'Неизвестная ошибка'
+}
+
+/** Блюда, у которых чего-то не хватает: тап — поиск этого блюда на «Блюдах». */
+function DishLinks({ dishes }: { dishes: readonly MissingDish[] }) {
+  return (
+    <ul className="plain shop__missing">
+      {dishes.map((dish) => (
+        <li key={dish.id}>
+          <Link className="shop__dish" to={{ pathname: '/dishes', search: `?q=${encodeURIComponent(dish.name)}` }}>
+            {dish.name}
+          </Link>
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 /**
@@ -156,15 +173,15 @@ export function Shopping() {
       {list.missing.length > 0 && (
         <Fold id="shopping:missing" title={missingText(list.missing.length)} folded sub>
           <p className="muted">Тап по названию — блюдо на «Блюдах»: там видно, чего не хватает.</p>
-          <ul className="plain shop__missing">
-            {list.missing.map((dish) => (
-              <li key={dish.id}>
-                <Link className="shop__dish" to={{ pathname: '/dishes', search: `?q=${encodeURIComponent(dish.name)}` }}>
-                  {dish.name}
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <DishLinks dishes={list.missing} />
+        </Fold>
+      )}
+      {list.assumed.records > 0 && (
+        <Fold id="shopping:assumed" title={assumedText(list.assumed.records)} folded sub>
+          <p className="muted">
+            Тап по названию — блюдо на «Блюдах»: заполни там «Порция, г», и список посчитает граммы как есть.
+          </p>
+          <DishLinks dishes={list.assumed.dishes} />
         </Fold>
       )}
 
