@@ -5,7 +5,17 @@ import { importing } from './app/core.ts'
 const IMPORT_FORMAT = importing.format
 import { monthPeriod } from './shared/core/dates.ts'
 import { SYNCED_STORES } from './app/model.ts'
-import { feedItems, importPrompt, KIND_ORDER, KINDS, markdownExport, planImport, type Data } from './registry.ts'
+import {
+  feedItems,
+  fillPrompt,
+  importPrompt,
+  KIND_ORDER,
+  KINDS,
+  markdownExport,
+  planFill,
+  planImport,
+  type Data,
+} from './registry.ts'
 
 // По образцу теста реестра «Делу Время» с d86f0aa, у них — «Дневников»:
 // пример из промпта обязан проходить собственную проверку — описание
@@ -121,6 +131,40 @@ describe('импорт записей', () => {
     expect(() => planImport('привет', empty(), ctx())).toThrow('не JSON')
     expect(() => planImport('{"intake": []}', empty(), ctx())).toThrow('trapeza-import')
     expect(() => planImport('{"format": "deluvremya-import", "time": []}', empty(), ctx())).toThrow('trapeza-import')
+  })
+})
+
+describe('«Заполнить с ИИ» (Р-79)', () => {
+  const ctx = () => ({ newId: () => 'n', now: at })
+  const file = (sections: Record<string, unknown>) => JSON.stringify({ format: IMPORT_FORMAT, version: 1, ...sections })
+
+  function withTea(): Data {
+    const data = empty()
+    data.dishes.push({ id: 'dish:чай', updatedAt: at, name: 'Чай' })
+    return data
+  }
+
+  it('запрос — правила импорта, один раздел dishes и в конце список', () => {
+    const prompt = fillPrompt('- "Чай" — "kcal100"', '2026-12-23')
+    expect(prompt).toContain('"format": "trapeza-import"')
+    expect(prompt).toContain('"dishes" —')
+    for (const section of ['"categories"', '"intake"']) expect(prompt).not.toContain(section)
+    expect(prompt.endsWith('Мои данные:\n\n- "Чай" — "kcal100"\n')).toBe(true)
+  })
+
+  it('ответ дописывает заведённое; незнакомое блюдо и чужой раздел названы, а не записаны', () => {
+    const plan = planFill(
+      file({
+        dishes: [{ name: 'Чай', kcalPortion: 2 }, { name: 'Чай чёрный', kcalPortion: 2 }],
+        categories: [{ name: 'Напитки' }],
+      }),
+      withTea(),
+      ctx(),
+    )
+    expect(planTotal(plan)).toBe(1)
+    expect(plan.writes.dishes?.[0]).toMatchObject({ id: 'dish:чай', kcalPortion: 2 })
+    expect(plan.changed).toEqual([{ count: 1, forms: ['блюдо', 'блюда', 'блюд'] }])
+    expect(plan.issues.map((issue) => issue.title)).toEqual(['Чай чёрный', 'раздел «categories»'])
   })
 })
 

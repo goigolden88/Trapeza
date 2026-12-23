@@ -5,8 +5,9 @@
  * Чистые функции: сырой раздел и то, что уже есть в базе, на входе, записи
  * к добавлению — на выходе. Импорт добавляет: совпавшее по естественному
  * ключу пропускается. Ключи — название у категории и блюда; дата, приём
- * и блюдо у записи. Одно исключение (Р-66): у заведённого блюда импорт
- * дописывает пустые рецепт и состав — заполненное не трогает никогда.
+ * и блюдо у записи. Одно исключение (Р-66, Р-79): у заведённого блюда импорт
+ * дописывает пустое — категорию, порцию, калории, рецепт, состав, —
+ * а заполненное не трогает никогда.
  *
  * Разделы разбираются по порядку — категории, блюда, записи, — и реестр
  * отдаёт каждому базу вместе с тем, что завели предыдущие: блюдо из того
@@ -29,8 +30,8 @@ import {
   type Issue,
   type Note,
 } from '../../shared/core/importing.ts'
-import type { Category, Dish, Ingredient, Intake, Meal, StoreRecord } from '../../app/model.ts'
-import { createCategory, createDish } from './catalog.ts'
+import type { Category, Dish, Intake, Meal, StoreRecord } from '../../app/model.ts'
+import { createCategory, createDish, fillFrom, type DishFields } from './catalog.ts'
 import { AISLE_LIST, AISLE_NAMES, DEFAULT_AISLE, readIngredients, UNIT_NAMES } from './ingredients.ts'
 import { FORMS, MEAL_NAMES, MEALS } from './labels.ts'
 import { findByName } from './names.ts'
@@ -88,11 +89,12 @@ export const dishesImportSpec: ImportSpec = {
   about:
     'блюда и продукты, которые записываются: «Овсянка», «Борщ», «Сырок». Одна запись — одно блюдо. ' +
     'Порцию и калорийность здесь можно оценить: типичные значения для такого блюда — справочно. ' +
-    'Рецепт и состав тоже можно оценить. Блюдо, которое уже есть в приложении, можно прислать ещё раз ' +
-    'с рецептом и составом: приложение допишет их, если у блюда их нет, а заполненное не тронет.',
+    'Рецепт и состав тоже можно оценить. Блюдо, которое уже есть в приложении, можно прислать ещё раз — ' +
+    'с категорией, порцией, калорийностью, рецептом, составом: приложение допишет то, чего у блюда нет, ' +
+    'а заполненное не тронет.',
   fields: [
     '"name" — название, обязательно; одно и то же блюдо — одним названием',
-    '"category" — название категории; недостающая заведётся; не знаешь — не писать',
+    '"category" — название категории; для нового блюда недостающая заведётся; не знаешь — не писать',
     '"portionGrams" — вес обычной порции в граммах, числом больше нуля; можно оценкой',
     '"kcal100" — килокалорий на 100 граммов, числом; можно оценкой',
     '"kcalPortion" — килокалорий на порцию, числом, — когда граммы не подходят: «кофе с молоком»',
@@ -164,15 +166,16 @@ function place<T extends { id: string }>(list: T[], record: T): void {
 function categoryFinder(data: FoodData, ctx: ImportContext) {
   const categories = [...data.categories]
   const created: Category[] = []
+  const ownCategory = (name: string) => findByName(categories, name)
   function categoryFor(name: string, group?: string): Category {
-    const known = findByName(categories, name)
+    const known = ownCategory(name)
     if (known) return known
     const category = { ...createCategory(categories, name, ctx.newId(), group), updatedAt: ctx.now }
     place(categories, category)
     created.push(category)
     return category
   }
-  return { categoryFor, created }
+  return { ownCategory, categoryFor, created }
 }
 
 /** Число больше нуля, или null. */
@@ -247,14 +250,23 @@ export function importCategories(raw: unknown, data: FoodData, ctx: ImportContex
   }
 }
 
-export function importDishes(raw: unknown, data: FoodData, ctx: ImportContext): ImportPlan<StoreRecord> {
+/**
+ * Раздел блюд. `onlyKnown` — «Заполнить с ИИ» (Р-79): незнакомое блюдо не
+ * заводится, а называется в отчёте — ИИ переименовал своё, и вышел бы двойник.
+ */
+export function importDishes(
+  raw: unknown,
+  data: FoodData,
+  ctx: ImportContext,
+  { onlyKnown = false }: { onlyKnown?: boolean } = {},
+): ImportPlan<StoreRecord> {
   const section = dishesImportSpec.section
   const { records, issues } = recordsOf(section, raw)
   const issue = (title: string, reason: string) => issues.push({ section, title, reason })
-  const { categoryFor, created: newCats } = categoryFinder(data, ctx)
+  const { ownCategory, categoryFor, created: newCats } = categoryFinder(data, ctx)
   const dishes = [...data.dishes]
   const newDishes: Dish[] = []
-  /** Заведённые раньше блюда, которым дописаны рецепт или состав (Р-66). */
+  /** Заведённые раньше блюда, которым дописано пустое (Р-66, Р-79). */
   const filled: Dish[] = []
   const notes: Note[] = []
   let skipped = 0
@@ -266,24 +278,32 @@ export function importDishes(raw: unknown, data: FoodData, ctx: ImportContext): 
       continue
     }
 
-    // Рецепт и состав проверяются и у заведённого блюда: кривой состав —
+    // Поля проверяются и у заведённого блюда: кривое число или состав —
     // в отчёт, а не в молчаливый пропуск.
-    const extra = readExtras(record)
-    if ('problem' in extra) {
-      issue(name, extra.problem)
+    const read = readFields(record)
+    if ('problem' in read) {
+      issue(name, read.problem)
       continue
     }
     const note = (text: string) => notes.push({ section, title: name, text })
 
     const known = findByName(dishes, name)
     if (known) {
-      const next = fillDish(known, extra)
+      // Заведённому блюду — только категория из имеющихся: новая ради него не заводится.
+      const category = read.category === null ? undefined : ownCategory(read.category)
+      const strange =
+        read.category !== null && !category && !known.categoryId
+          ? `категории «${read.category}» в справочнике нет — не записана`
+          : null
+      const next = fillDish(known, { ...read.fields, categoryId: category?.id })
       if (!next) {
-        skipped += 1
+        if (strange) issue(name, strange)
+        else skipped += 1
         continue
       }
-      // Заметки — про состав: не записан он — и сказать не о чем.
-      if (next.ingredients !== known.ingredients) extra.notes.forEach(note)
+      if (strange) note(strange)
+      // Прочие заметки — про состав: не записан он — и сказать не о чем.
+      if (next.ingredients !== known.ingredients) read.notes.forEach(note)
       const dish = { ...next, updatedAt: ctx.now }
       place(dishes, dish)
       // Блюдо, заведённое этим же файлом, остаётся новым — просто полнее.
@@ -292,39 +312,19 @@ export function importDishes(raw: unknown, data: FoodData, ctx: ImportContext): 
       continue
     }
 
-    const categoryName = textOf(record.category)
-    if (!absent(record.category) && !categoryName) {
-      issue(name, `категория «${shown(record.category)}» — не текст`)
+    if (onlyKnown) {
+      issue(name, 'такого блюда в справочнике нет — новые здесь не заводятся')
       continue
     }
-
-    const checks = {
-      portionGrams: optionalNumber(record.portionGrams, 'порция', positive, 'граммы больше нуля'),
-      kcal100: optionalNumber(record.kcal100, 'ккал на 100 г', nonNegative, 'число'),
-      kcalPortion: optionalNumber(record.kcalPortion, 'ккал на порцию', nonNegative, 'число'),
-    }
-    const problem = Object.values(checks).find((check): check is { problem: string } => 'problem' in check)
-    if (problem) {
-      issue(name, problem.problem)
-      continue
-    }
-    const value = (check: Checked) => ('value' in check ? check.value : undefined)
 
     // Категория заводится только для блюда, прошедшего проверки: кривая
     // запись не должна оставлять после себя пустых категорий.
-    const category = categoryName ? categoryFor(categoryName) : null
+    const category = read.category === null ? null : categoryFor(read.category)
     const dish = {
-      ...createDish(dishes, name, ctx.newId(), {
-        categoryId: category?.id,
-        portionGrams: value(checks.portionGrams),
-        kcal100: value(checks.kcal100),
-        kcalPortion: value(checks.kcalPortion),
-        recipe: extra.recipe,
-        ingredients: extra.ingredients,
-      }),
+      ...createDish(dishes, name, ctx.newId(), { ...read.fields, categoryId: category?.id }),
       updatedAt: ctx.now,
     }
-    extra.notes.forEach(note)
+    read.notes.forEach(note)
     place(dishes, dish)
     newDishes.push(dish)
   }
@@ -342,44 +342,51 @@ export function importDishes(raw: unknown, data: FoodData, ctx: ImportContext): 
   }
 }
 
-/** Рецепт и состав записи файла — то, что импорт дописывает и заведённым блюдам (Р-66). */
-type Extras = { recipe?: string; ingredients?: Ingredient[]; notes: string[] }
+/** Поля блюда из записи файла. Категория — названием: чья она, решает раздел. */
+type FileFields = { fields: Omit<DishFields, 'categoryId'>; category: string | null; notes: string[] }
 
-/** Рецепт и состав из записи. Пустая заготовка — не рецепт (`cleanRecipe`). */
-function readExtras(record: Record<string, unknown>): Extras | { problem: string } {
-  const extras: Extras = { notes: [] }
+/** Поля записи или причина отказа. Пустая заготовка — не рецепт (`cleanRecipe`). */
+function readFields(record: Record<string, unknown>): FileFields | { problem: string } {
+  const found: FileFields = { fields: {}, category: null, notes: [] }
   if (!absent(record.recipe)) {
     const text = textOf(record.recipe)
     if (!text) return { problem: `рецепт «${shown(record.recipe)}» — не текст` }
-    const recipe = cleanRecipe(text)
-    if (recipe !== undefined) extras.recipe = recipe
+    found.fields.recipe = cleanRecipe(text)
   }
   // `[]` — не «нет поля», а «покупать нечего»: проверяется не `absent`.
   if (record.ingredients !== undefined && record.ingredients !== null) {
     const read = readIngredients(record.ingredients)
     if ('problem' in read) return read
-    extras.ingredients = read.ingredients
-    extras.notes = read.notes
+    found.fields.ingredients = read.ingredients
+    found.notes = read.notes
   }
-  return extras
+
+  found.category = textOf(record.category)
+  if (!absent(record.category) && !found.category) {
+    return { problem: `категория «${shown(record.category)}» — не текст` }
+  }
+
+  const checks = {
+    portionGrams: optionalNumber(record.portionGrams, 'порция', positive, 'граммы больше нуля'),
+    kcal100: optionalNumber(record.kcal100, 'ккал на 100 г', nonNegative, 'число'),
+    kcalPortion: optionalNumber(record.kcalPortion, 'ккал на порцию', nonNegative, 'число'),
+  }
+  for (const key of ['portionGrams', 'kcal100', 'kcalPortion'] as const) {
+    const check = checks[key]
+    if ('problem' in check) return check
+    found.fields[key] = check.value
+  }
+  return found
 }
 
 /**
- * Заведённое блюдо с дописанными пустыми рецептом и составом (Р-66).
- * Заполненное не трогается; `[]` у блюда — уже заполнено. Дописать нечего — null.
+ * Заведённое блюдо с дописанным пустым (Р-66, Р-79) — тем же правилом, что при
+ * слиянии блюд (Р-73): калории — парой, `[]` в составе — уже заполнено,
+ * заполненное не трогается. Дописать нечего — null.
  */
-export function fillDish(dish: Dish, extras: Pick<Extras, 'recipe' | 'ingredients'>): Dish | null {
-  const next: Dish = { ...dish }
-  let changed = false
-  if (!dish.recipe && extras.recipe !== undefined) {
-    next.recipe = extras.recipe
-    changed = true
-  }
-  if (dish.ingredients === undefined && extras.ingredients !== undefined) {
-    next.ingredients = extras.ingredients
-    changed = true
-  }
-  return changed ? next : null
+export function fillDish(dish: Dish, fields: DishFields): Dish | null {
+  const { dish: next, filled } = fillFrom(dish, fields)
+  return filled.length > 0 ? next : null
 }
 
 /** Естественный ключ записи (02-Архитектура): дата, приём, блюдо. */

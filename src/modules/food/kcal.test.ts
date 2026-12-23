@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Dish, Intake } from '../../app/model.ts'
 import { clearMeal, dayMeals, tapDish, viewedDay } from './day.ts'
-import { formatKcal, intakeKcal, kcalText, portionKcal, sumKcal } from './kcal.ts'
+import { formatKcal, intakeKcal, kcalGap, kcalText, portionKcal, readKcal, sumKcal } from './kcal.ts'
 import { currentMeal, DEFAULT_MEAL_HOURS, mealByHour, readMealHours, startedMeals } from './meals.ts'
 
 const at = '2026-09-16T10:00:00.000Z'
@@ -58,6 +58,27 @@ describe('калорийность записи — 02-Архитектура', 
     expect(kcalText({ kcal: 0, counted: 0, total: 21 })).toBe('ккал не известны ни у одной из 21 записи')
     expect(kcalText({ kcal: 0, counted: 0, total: 0 })).toBe('')
     expect(formatKcal(99.6)).toBe('100')
+  })
+})
+
+describe('калорийность, вписанная на месте — Р-79', () => {
+  it('какого числа не хватает: запись в граммах — на 100 г, иначе — на порцию', () => {
+    expect(kcalGap([record()], dish({}))).toBe('kcalPortion')
+    expect(kcalGap([record(), record({ grams: 150 })], dish({}))).toBe('kcal100')
+    // Граммы уже считаются по 100 г — не хватает порции.
+    expect(kcalGap([record(), record({ grams: 150 })], dish({ kcal100: 50 }))).toBe('kcalPortion')
+    // Чужие и удалённые граммы ни при чём.
+    const others = [record({ grams: 150, dishId: 'dish:y' }), record({ grams: 150, deleted: true })]
+    expect(kcalGap([record(), ...others], dish({}))).toBe('kcalPortion')
+  })
+
+  it('поле: ноль и запятая годятся; пустое, текст и меньше нуля — отказ', () => {
+    expect(readKcal('0')).toEqual({ kcal: 0 })
+    expect(readKcal(' 32,5 ')).toEqual({ kcal: 32.5 })
+    expect(readKcal(' ')).toEqual({ problem: 'Впишите число — ноль тоже годится' })
+    for (const text of ['много', '-5', '5 ккал']) {
+      expect(readKcal(text)).toEqual({ problem: 'Калорийность — число не меньше нуля' })
+    }
   })
 })
 
