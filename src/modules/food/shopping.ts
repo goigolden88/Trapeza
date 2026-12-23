@@ -1,16 +1,16 @@
 /**
  * «Покупки» (Р-67): что купить на период — из того, что обычно ем.
  *
- * Без ИИ: средняя частота блюд за `SHOPPING_WEEKS` полных недель до текущей
- * × состав блюда (Р-66), суммы по продукту и единице, группы по отделам
- * магазина. Кафе, фастфуд (`ingredients: []`) и блюда без состава в список
- * не входят — итог называет, сколько их (Р-01).
+ * Без ИИ: средняя частота блюд за `SHOPPING_WEEKS` последних полных недель
+ * с записями (Р-71) × состав блюда (Р-66), суммы по продукту и единице,
+ * группы по отделам магазина. Кафе, фастфуд (`ingredients: []`) и блюда без
+ * состава в список не входят — итог называет, сколько их (Р-01).
  *
  * Чистые функции, без React и без базы. «Всегда дома» и «куплено» — ключи
  * настроек устройства, здесь только их смысл.
  */
 
-import { addDays, daysBetween, formatDate, isDateStr, plural, weekStart, type DateStr, type Period } from '../../shared/core/dates.ts'
+import { addDays, formatPeriod, isDateStr, plural, weekStart, type DateStr, type Period } from '../../shared/core/dates.ts'
 import type { Aisle, Dish, Intake, Unit } from '../../app/model.ts'
 import { AISLE_NAMES, AISLES, DEFAULT_AISLE, UNIT_NAMES, UNITS } from './ingredients.ts'
 import { FORMS, formatNumber } from './labels.ts'
@@ -19,7 +19,7 @@ import { WEEK_DAYS } from './norms.ts'
 import { recordPortions } from './summary.ts'
 import { liveDish } from './weekdays.ts'
 
-/** Окно — столько полных недель (пн–вс) до текущей. */
+/** Окно — до стольких последних полных недель (пн–вс) с записями, текущая не в счёт. */
 export const SHOPPING_WEEKS = 4
 
 /** Дней учёта в окне меньше — «мало данных». */
@@ -54,10 +54,24 @@ const EPS = 1e-6
 
 // ─── Окно ──────────────────────────────────────────────────────────────────
 
-/** Окно расчёта: `SHOPPING_WEEKS` полных недель, кончая воскресеньем перед неделей `today`. */
-export function shoppingWindow(today: DateStr): Period {
+/** Окно расчёта: `period` — от первой недели в счёте до последней, `days` — дней в самих неделях, без пропущенных. */
+export type ShoppingWindow = { period: Period; days: number }
+
+/**
+ * Окно расчёта (Р-71): последние `SHOPPING_WEEKS` недель до недели `today`,
+ * в которых есть хоть одна живая запись; меньше — сколько есть, ни одной —
+ * null. Недели без записей пропускаются, сколько бы их ни было: внутри
+ * `period` они пусты, поэтому запись окна — любая живая с днём в нём.
+ */
+export function shoppingWindow(intake: readonly Intake[], today: DateStr): ShoppingWindow | null {
   const monday = weekStart(today)
-  return { from: addDays(monday, -WEEK_DAYS * SHOPPING_WEEKS), to: addDays(monday, -1) }
+  const days = new Set<DateStr>()
+  for (const record of intake) if (!record.deleted && isDateStr(record.date) && record.date < monday) days.add(record.date)
+  const weeks = [...new Set([...days].map((day) => weekStart(day)))].sort().slice(-SHOPPING_WEEKS)
+  const first = weeks[0]
+  const last = weeks[weeks.length - 1]
+  if (first === undefined || last === undefined) return null
+  return { period: { from: first, to: addDays(last, WEEK_DAYS - 1) }, days: weeks.length * WEEK_DAYS }
 }
 
 // ─── Расчёт ────────────────────────────────────────────────────────────────
@@ -92,8 +106,9 @@ export type ShoppingGroup = { aisle: Aisle; lines: ShoppingLine[] }
 export type MissingDish = { id: string; name: string }
 
 export type Shopping = {
-  window: Period
-  /** Дней в окне. */
+  /** От первой недели в счёте до последней; null — полных недель с записями нет. */
+  window: Period | null
+  /** Дней в неделях счёта: пропущенные недели не входят. */
   windowDays: number
   /** Дней учёта в окне: с хоть одной живой записью еды. */
   logged: number
@@ -149,8 +164,9 @@ export function shoppingList(
   today: DateStr,
   home: ReadonlySet<string> = new Set(),
 ): Shopping {
-  const window = shoppingWindow(today)
-  const days = new Set<DateStr>()
+  const found = shoppingWindow(intake, today)
+  const window = found?.period ?? null
+  const days =new Set<DateStr>()
   const tallies = new Map<string, Tally>()
   const products = new Map<string, Product>()
   const notAtHome = new Set<string>()
@@ -159,7 +175,7 @@ export function shoppingList(
   const seen = new Set<string>()
 
   for (const record of intake) {
-    if (record.deleted || !isDateStr(record.date) || record.date < window.from || record.date > window.to) continue
+    if (!window || record.deleted || !isDateStr(record.date) || record.date < window.from || record.date > window.to) continue
     days.add(record.date)
     const dish = liveDish(dishes, record.dishId)
     if (!dish) {
@@ -236,7 +252,7 @@ export function shoppingList(
 
   return {
     window,
-    windowDays: daysBetween(window.from, window.to) + 1,
+    windowDays: found?.days ?? 0,
     logged,
     groups,
     home: [...homeLines].map(([key, product]) => ({ key, product })),
@@ -335,32 +351,24 @@ export function periodTitle(days: number): string {
   return weeks === 1 ? 'на неделю' : `на ${weeks} ${plural(weeks, ['неделю', 'недели', 'недель'])}`
 }
 
-/** «14.12» — день окна без года. */
-function dayMonth(day: DateStr): string {
-  return formatDate(day).slice(0, 5)
-}
-
-/** День после окна — понедельник текущей недели: «до 14.12». */
-function untilText(window: Period): string {
-  return `до ${dayMonth(addDays(window.to, 1))}`
-}
-
 /** «в 25 днях» */
 function loggedText(logged: number): string {
   return `в ${logged} ${plural(logged, ['дне', 'днях', 'днях'])}`
 }
 
-/** Основание (Р-01): «по 4 неделям до 14.12 — учёт в 25 днях из 28». */
-export function basisText(shopping: Pick<Shopping, 'window' | 'windowDays' | 'logged'>): string {
-  const weeks = `${SHOPPING_WEEKS} ${plural(SHOPPING_WEEKS, ['неделе', 'неделям', 'неделям'])}`
-  return `по ${weeks} ${untilText(shopping.window)} — учёт ${loggedText(shopping.logged)} из ${shopping.windowDays}`
+/**
+ * Основание (Р-01): «по 4 неделям с записями, 1–28 июня 2026 — учёт в 26 днях
+ * из 28». Дни названы всегда: после перерыва список — по старой еде (Р-71).
+ */
+export function basisText(window: Period, { windowDays, logged }: Pick<Shopping, 'windowDays' | 'logged'>): string {
+  const count = windowDays / WEEK_DAYS
+  const weeks = `${count} ${plural(count, ['неделе', 'неделям', 'неделям'])}`
+  return `по ${weeks} с записями, ${formatPeriod(window)} — учёт ${loggedText(logged)} из ${windowDays}`
 }
 
-/** «За 4 недели до 14.12 записей нет — считать не из чего». */
-export function emptyText(window: Period): string {
-  const weeks = `${SHOPPING_WEEKS} ${plural(SHOPPING_WEEKS, ['неделю', 'недели', 'недель'])}`
-  return `За ${weeks} ${untilText(window)} записей нет — считать не из чего`
-}
+/** Пустой экран: ни одной полной недели с записями. */
+export const EMPTY_TEXT =
+  'Полных недель с записями ещё нет — считать не из чего. Текущая неделя войдёт в счёт, когда закончится'
 
 /** «мало данных: учёт в 5 днях»; хватает — null. */
 export function fewText(logged: number): string | null {
