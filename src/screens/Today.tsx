@@ -34,6 +34,7 @@ import {
 import { useFood, writeTap, type Food } from '../modules/food/useFood.ts'
 import { clearSkip, createSkip, readMainMeals, skipKey, skipOf, skippedKeys } from '../modules/food/skips.ts'
 import {
+  isQuiet,
   offerText,
   unansweredMeals,
   usualFoldId,
@@ -79,6 +80,9 @@ function describe(error: unknown): string {
  * дня список блюд текущего приёма открыт сам, приём — по часам устройства.
  * Порции, граммы, время, оценка, место и заметка — правкой записи, по желанию
  * (Р-14, Р-18, Р-65, Р-70).
+ *
+ * После перерыва, пока день пуст, вопросов о пропущенном нет: спокойная
+ * карточка и те же приёмы (`isQuiet`, Р-80).
  *
  * Прошлый день — тот же экран с `?day=ГГГГ-ММ-ДД`, как «Время» в «Делу Время»
  * (их Р-25, Р-27): день в адресе переживает перезагрузку, без параметра —
@@ -232,6 +236,8 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
   const places = placesOf(data.intake)
   // «Не было» — у основного приёма, на сегодня — у начавшегося (Р-59).
   const started = startedMeals(current)
+  // После перерыва «Сегодня» не спрашивает и не упрекает (Р-80). Прошлый день, открытый руками, — как всегда.
+  const quiet = isToday && isQuiet(data.intake, skippedKeys(data.skips, data.intake), today)
 
   // Пустой справочник — подсказка над приёмами, а не вместо них: первое блюдо
   // заводится и поиском приёма (Р-37).
@@ -255,10 +261,11 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
           {note}
         </p>
       )}
-      {current !== null && (
+      {quiet && <QuietCard />}
+      {current !== null && !quiet && (
         <Usual today={today} current={current} mains={mains} data={data} dishes={dishes} save={save} onNote={setNote} />
       )}
-      {kcalNorm && (
+      {kcalNorm && !quiet && (
         <KcalBlock day={day} today={today} rules={kcalNorm} records={dayRecords} data={data} dishes={dishes} mains={mains} />
       )}
       <DayTemplates
@@ -290,7 +297,8 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
           kcalNorm={kcalNorm}
           skips={data.skips}
           places={places}
-          skippable={mains.includes(meal) && started.includes(meal)}
+          skippable={!quiet && mains.includes(meal) && started.includes(meal)}
+          quiet={quiet}
           save={save}
           onNote={setNote}
         />
@@ -301,6 +309,26 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
       <NormsBlock day={day} today={today} data={data} dishes={dishes} />
       <DaySummaryBlock records={dayRecords} dishes={dishes} data={data} />
     </>
+  )
+}
+
+/**
+ * Вместо вопросов после перерыва (Р-80): с чего начать и что полезно и без
+ * записей. Сколько дней пропущено, не говорится — упрёк возвращению мешает.
+ */
+function QuietCard() {
+  return (
+    <section className="stub block quiet">
+      <p>Начать можно с любого приёма — прошлые дни заполнять не нужно.</p>
+      <div className="quiet__links">
+        <Link className="btn" to="/shopping">
+          Покупки
+        </Link>
+        <Link className="btn" to="/dishes?v=cafe">
+          Кафе
+        </Link>
+      </div>
+    </section>
   )
 }
 
@@ -323,6 +351,7 @@ function MealBlock({
   skips,
   places,
   skippable,
+  quiet,
   save,
   onNote,
 }: {
@@ -347,6 +376,8 @@ function MealBlock({
   places: readonly Place[]
   /** Можно ли отметить «Не было»: основной приём, на сегодня — начавшийся (Р-59). */
   skippable: boolean
+  /** Тихий режим (Р-80): пустой приём не назван «не записан». */
+  quiet: boolean
   save: Save
   onNote: (text: string) => void
 }) {
@@ -358,7 +389,10 @@ function MealBlock({
       ? `${records.length} ${plural(records.length, FORMS.dish)}`
       : skip
         ? skipSummary(skip)
-        : 'не записан'
+        : quiet
+          ? ''
+          : 'не записан'
+  const marks = [summary, current ? 'сейчас' : ''].filter((each) => each !== '')
 
   return (
     <section className="block meal">
@@ -366,10 +400,7 @@ function MealBlock({
         <button type="button" className="fold__btn" aria-expanded={open} onClick={onToggle}>
           {MEAL_NAMES[meal]}
         </button>
-        <span className="fold__summary">
-          · {summary}
-          {current && ' · сейчас'}
-        </span>
+        {marks.length > 0 && <span className="fold__summary">· {marks.join(' · ')}</span>}
       </h2>
 
       {records.length > 0 && (
@@ -843,7 +874,8 @@ function SkipForm({ onDone, onCancel }: { onDone: (reason: string) => Promise<vo
  * спрашивается, и отметку видят все устройства и отчёты (Р-59). Снятые
  * в «Основных приёмах» не спрашиваются. Сворачивается (Р-31): у заголовка —
  * сколько приёмов ждут; каждый день начинается развёрнутым, свёрнутый
- * остаётся свёрнутым до конца дня (Р-32).
+ * остаётся свёрнутым до конца дня (Р-32). Ждут два приёма или больше —
+ * «Записать все»: каждому то, что на его кнопке (Р-80).
  */
 function Usual({
   today,
@@ -875,13 +907,29 @@ function Usual({
 
   const when = (row: Unanswered) => `${row.date === today ? 'Сегодня' : 'Вчера'}, ${MEAL_NAMES[row.meal].toLowerCase()}`
 
-  async function accept(row: Unanswered & { offer: Offer }) {
-    const made = intakeFrom(
-      row.offer.items.map((item) => ({ ...item, meal: row.meal })),
-      row.date,
-    )
-    if (await save(() => db.putMany('intake', made))) onNote(`${when(row)} — ${offerText(row.offer, row.meal, dishes)}`)
+  /**
+   * Один приём или все разом — одной записью в базу. Пуст ли приём, сверяется
+   * с базой, а не с экраном: он перечитывает её позже, и тап, успевший
+   * в этот промежуток, записал бы приём второй раз (Р-80).
+   */
+  async function accept(chosen: readonly (Unanswered & { offer: Offer })[]) {
+    await save(async () => {
+      const known = await db.getByIndex('intake', 'date', { from: addDays(today, -1), to: today })
+      const left = chosen.filter((row) => !known.some((record) => record.date === row.date && record.meal === row.meal))
+      if (left.length === 0) return
+      const made = left.flatMap((row) =>
+        intakeFrom(
+          row.offer.items.map((item) => ({ ...item, meal: row.meal })),
+          row.date,
+        ),
+      )
+      await db.putMany('intake', made)
+      onNote(left.map((row) => `${when(row)} — ${offerText(row.offer, row.meal, dishes)}`).join('; '))
+    })
   }
+
+  // Пока у приёма вписывают причину «Не было», «Записать все» нет: она записала бы и его.
+  const skipping = rows.some((row) => skipKey(row.date, row.meal) === asking)
 
   async function skip(row: Unanswered, reason: string) {
     if (await writeSkip(save, row.date, row.meal, reason)) {
@@ -906,7 +954,7 @@ function Usual({
                     type="button"
                     className="btn btn--primary usual__yes"
                     disabled={busy}
-                    onClick={() => void once(() => accept(row))}
+                    onClick={() => void once(() => accept([row]))}
                   >
                     {offerText(row.offer, row.meal, dishes)}
                   </button>
@@ -919,6 +967,11 @@ function Usual({
           )
         })}
       </ul>
+      {rows.length > 1 && !skipping && (
+        <button type="button" className="btn usual__all" disabled={busy} onClick={() => void once(() => accept(rows))}>
+          Записать все {rows.length}
+        </button>
+      )}
     </Fold>
   )
 }

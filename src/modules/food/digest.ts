@@ -27,7 +27,7 @@ import { MEAL_NAMES, normRuleText } from './labels.ts'
 import { activeNorms, checkWeek, indexDays, type DayIndex } from './norms.ts'
 import { monthNormText, monthSummary } from './month.ts'
 import { MAIN_MEALS, readMainMeals, skippedKeys } from './skips.ts'
-import { missedMeals } from './usual.ts'
+import { asksAbout, missedMeals } from './usual.ts'
 import { loggedText, weekSummary } from './week.ts'
 
 /** Живые записи синхронизируемых хранилищ — то, что даёт проход ядра. */
@@ -177,7 +177,7 @@ function monthMetrics(data: DigestData, dishes: ReadonlyMap<string, Dish>, index
 /**
  * «Требует внимания» (Р-55, Я-18): вчера нет записи основного приёма и нет
  * отметки «Не было» (Р-59). Снятый в «Основных приёмах» — не пропуск.
- * До первой записи вообще — пусто: учёт не начат.
+ * Перед вчера записей не было — пусто: учёт не начат или идёт перерыв (Р-80).
  */
 export function attentionOf(
   data: Pick<DigestData, 'intake' | 'skips' | 'meals'>,
@@ -185,9 +185,10 @@ export function attentionOf(
 ): Attention[] {
   const yesterday = addDays(day, -1)
   const live = data.intake.filter((record) => !record.deleted && isDateStr(record.date))
-  if (!live.some((record) => record.date <= yesterday)) return []
+  const skipped = skippedKeys(data.skips, live)
+  if (!asksAbout(live, skipped, yesterday)) return []
   const mains = readMainMeals(data.meals)
-  const missed = missedMeals(live, yesterday, mains, skippedKeys(data.skips, live))
+  const missed = missedMeals(live, yesterday, mains, skipped)
   if (missed.length === 0) return []
   const list = (meals: readonly Meal[]) => meals.map((meal) => MEAL_NAMES[meal].toLowerCase()).join(', ')
   // Основные приёмы — в основании, когда какой-то снят: иначе читатель не

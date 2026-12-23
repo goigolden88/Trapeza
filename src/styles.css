@@ -948,6 +948,28 @@ span.plan-item__text {
   text-align: left;
 }
 
+/* «Записать все» — под строками, во всю ширину: одна на всех (Р-80). */
+.usual__all {
+  width: 100%;
+  margin-top: 0.75rem;
+}
+
+/* После перерыва (Р-80): спокойная карточка с двумя крупными кнопками. */
+.quiet > p {
+  margin: 0 0 0.75rem;
+}
+
+.quiet__links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 0.5rem;
+}
+
+.quiet__links .btn {
+  min-height: 3.25rem;
+  font-size: 1rem;
+}
+
 /* Шаблоны дня — над приёмами; сохранение шаблона — формой на месте кнопки (Р-28). */
 .day-templates {
   margin-bottom: 8px;

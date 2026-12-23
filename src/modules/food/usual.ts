@@ -1,12 +1,14 @@
 /**
  * «Как обычно?» (Р-29): о каких приёмах спросить при открытии и что
  * предложить. О пропуске судит и напоминание (Р-30), и срез (Р-55): приём
- * без записи, без отметки «Не было» и из основных (Р-59).
+ * без записи, без отметки «Не было» и из основных (Р-59). О каком дне
+ * спрашивать вообще и когда «Сегодня» молчит — тоже здесь (Р-80).
  *
  * Чистые функции, без React и без базы.
  */
 
 import { addDays, isDateStr, plural, type DateStr } from '../../shared/core/dates.ts'
+import { SILENT_AFTER } from '../../shared/notify.ts'
 import type { Dish, Intake, Meal, Template } from '../../app/model.ts'
 import { amountText } from './forms.ts'
 import type { RepeatItem } from './repeat.ts'
@@ -54,10 +56,46 @@ export function missedMeals(
   )
 }
 
+/** Записано ли в дне хоть что-то: еда или действующая отметка «Не было». */
+function hasEntry(intake: readonly Intake[], skipped: readonly string[], date: DateStr): boolean {
+  return (
+    intake.some((record) => !record.deleted && record.date === date) ||
+    MAIN_MEALS.some((meal) => skipped.includes(skipKey(date, meal)))
+  )
+}
+
+/**
+ * Спрашивать ли о дне (Р-80): только если перед ним учёт шёл — за
+ * `SILENT_AFTER` дней до него есть хоть одна запись, еда или «Не было». Иначе
+ * это перерыв, а не забытый приём. Правило одно для «Как обычно?» и среза;
+ * порог — общий с молчанием напоминания (Р-77).
+ */
+export function asksAbout(intake: readonly Intake[], skipped: readonly string[], date: DateStr): boolean {
+  for (let ago = 1; ago <= SILENT_AFTER; ago++) {
+    if (hasEntry(intake, skipped, addDays(date, -ago))) return true
+  }
+  return false
+}
+
+/**
+ * Тихий режим «Сегодня» (Р-80): история есть, но перед сегодня — перерыв,
+ * и сегодня пока тоже пусто. Первая запись дня его кончает. Истории нет
+ * вовсе — это первый запуск, а не перерыв.
+ */
+export function isQuiet(intake: readonly Intake[], skipped: readonly string[], today: DateStr): boolean {
+  if (hasEntry(intake, skipped, today) || asksAbout(intake, skipped, today)) return false
+  return (
+    intake.some((record) => !record.deleted && isDateStr(record.date) && record.date < today) ||
+    // Ключ начинается с даты (`skipKey`): меньше сегодняшней — прошлый день.
+    skipped.some((key) => key < today)
+  )
+}
+
 /**
  * О каких приёмах спросить (Р-29): вчера — основные приёмы без записей;
- * сегодня — те же до текущего приёма. Отмеченные «Не было» и снятые
- * в «Основных приёмах» — нет (Р-59). Вчерашние первыми: по порядку дня.
+ * сегодня — те же до текущего приёма. О дне после перерыва — ни о каких
+ * (`asksAbout`, Р-80). Отмеченные «Не было» и снятые в «Основных приёмах» —
+ * нет (Р-59). Вчерашние первыми: по порядку дня.
  */
 export function unansweredMeals(
   intake: readonly Intake[],
@@ -69,10 +107,9 @@ export function unansweredMeals(
   const yesterday = addDays(today, -1)
   const asked = MAIN_MEALS.filter((meal) => mains.includes(meal))
   const before = MAIN_MEALS.slice(0, Math.max(0, MAIN_MEALS.indexOf(current))).filter((meal) => asked.includes(meal))
-  return [
-    ...missedMeals(intake, yesterday, asked, skipped).map((meal) => ({ date: yesterday, meal })),
-    ...missedMeals(intake, today, before, skipped).map((meal) => ({ date: today, meal })),
-  ]
+  const missed = (date: DateStr, meals: readonly Meal[]): Unanswered[] =>
+    asksAbout(intake, skipped, date) ? missedMeals(intake, date, meals, skipped).map((meal) => ({ date, meal })) : []
+  return [...missed(yesterday, asked), ...missed(today, before)]
 }
 
 // ─── Что предложить ────────────────────────────────────────────────────────

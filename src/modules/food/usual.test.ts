@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import { addDays } from '../../shared/core/dates.ts'
+import { SILENT_AFTER } from '../../shared/notify.ts'
 import type { Dish, Intake, Template } from '../../app/model.ts'
 import { MAIN_MEALS, skipKey } from './skips.ts'
 import {
+  asksAbout,
+  isQuiet,
   offerText,
   unansweredMeals,
   USUAL_MEALS,
@@ -162,8 +166,11 @@ describe('о каких приёмах спросить — Р-29', () => {
   const today = '2026-09-18'
   const yesterday = '2026-09-17'
 
+  /** Учёт шёл: без записи накануне о дне не спрашивают вовсе — Р-80. */
+  const before = eaten('2026-09-16', 'snack', 'чай')
+
   it('вчера — три основных без записей; сегодня — до текущего; перекус никогда', () => {
-    const intake = [eaten(yesterday, 'lunch', 'суп'), eaten(yesterday, 'snack', 'чай'), eaten(today, 'lunch', 'суп')]
+    const intake = [before, eaten(yesterday, 'lunch', 'суп'), eaten(yesterday, 'snack', 'чай'), eaten(today, 'lunch', 'суп')]
     expect(unansweredMeals(intake, today, 'dinner', [], MAIN_MEALS)).toEqual([
       { date: yesterday, meal: 'breakfast' },
       { date: yesterday, meal: 'dinner' },
@@ -176,18 +183,72 @@ describe('о каких приёмах спросить — Р-29', () => {
   })
 
   it('«Не было» — не спрашивается; удалённая запись — не запись', () => {
-    const intake = [eaten(yesterday, 'breakfast', 'каша', { deleted: true })]
+    const intake = [before, eaten(yesterday, 'breakfast', 'каша', { deleted: true })]
     const skipped = [skipKey(yesterday, 'lunch'), skipKey(yesterday, 'dinner'), skipKey(today, 'breakfast')]
     expect(unansweredMeals(intake, today, 'lunch', skipped, MAIN_MEALS)).toEqual([{ date: yesterday, meal: 'breakfast' }])
   })
 
   it('снятый в «Основных приёмах» — не спрашивается ни вчера, ни сегодня — Р-59', () => {
-    expect(unansweredMeals([], today, 'dinner', [], ['lunch', 'dinner'])).toEqual([
+    expect(unansweredMeals([before], today, 'dinner', [], ['lunch', 'dinner'])).toEqual([
       { date: yesterday, meal: 'lunch' },
       { date: yesterday, meal: 'dinner' },
       { date: today, meal: 'lunch' },
     ])
-    expect(unansweredMeals([], today, 'lunch', [], ['lunch'])).toEqual([{ date: yesterday, meal: 'lunch' }])
+    expect(unansweredMeals([before], today, 'lunch', [], ['lunch'])).toEqual([{ date: yesterday, meal: 'lunch' }])
+  })
+})
+
+describe('перерыв в учёте — Р-80', () => {
+  // Последняя запись — в понедельник 14 сентября.
+  const monday = '2026-09-14'
+  const [tuesday, wednesday, thursday, friday] = ['2026-09-15', '2026-09-16', '2026-09-17', '2026-09-18'] as const
+  const last = [eaten('2026-08-01', 'lunch', 'суп'), eaten(monday, 'breakfast', 'каша')]
+  const askedDays = (intake: readonly Intake[], today: string, skipped: readonly string[] = []) => [
+    ...new Set(unansweredMeals(intake, today, 'dinner', skipped, MAIN_MEALS).map((row) => row.date)),
+  ]
+
+  it('вторник, среда, четверг — обычные, с пятницы тихо', () => {
+    expect([tuesday, wednesday, thursday, friday, '2026-10-05'].map((day) => isQuiet(last, [], day))).toEqual([false, false, false, true, true])
+    expect([tuesday, wednesday, thursday, friday].map((day) => asksAbout(last, [], day))).toEqual([true, true, true, false])
+    expect(askedDays(last, tuesday)).toEqual([tuesday])
+    expect(askedDays(last, wednesday)).toEqual([tuesday, wednesday])
+    expect(askedDays(last, thursday)).toEqual([wednesday, thursday])
+    expect(askedDays(last, '2026-09-19')).toEqual([])
+  })
+
+  it('порог — тот же, что у напоминания', () => {
+    expect(isQuiet(last, [], addDays(monday, SILENT_AFTER))).toBe(false)
+    expect(isQuiet(last, [], addDays(monday, SILENT_AFTER + 1))).toBe(true)
+  })
+
+  it('только «Не было» — тоже запись', () => {
+    const skipped = [skipKey(monday, 'lunch')]
+    expect(askedDays([], tuesday, skipped)).toEqual([tuesday])
+    expect(isQuiet([], skipped, thursday)).toBe(false)
+    expect(isQuiet([], skipped, friday)).toBe(true)
+    // Отметка сегодня — первая запись дня: тихий режим кончился.
+    expect(isQuiet(last, [skipKey(friday, 'breakfast')], friday)).toBe(false)
+  })
+
+  it('день возвращения — обычный экран без вопросов; на следующий день о нём не спрашивают', () => {
+    const back = '2026-10-05'
+    const intake = [...last, eaten(back, 'lunch', 'суп')]
+    expect(isQuiet(intake, [], back)).toBe(false)
+    expect(askedDays(intake, back)).toEqual([])
+    expect(isQuiet(intake, [], '2026-10-06')).toBe(false)
+    expect(unansweredMeals(intake, '2026-10-06', 'lunch', [], MAIN_MEALS)).toEqual([{ date: '2026-10-06', meal: 'breakfast' }])
+    expect(askedDays(intake, '2026-10-07')).toEqual(['2026-10-06', '2026-10-07'])
+  })
+
+  it('удалённая запись — не запись: ни для вопросов, ни для истории', () => {
+    const gone = [eaten(monday, 'lunch', 'суп', { deleted: true })]
+    expect(asksAbout(gone, [], tuesday)).toBe(false)
+    expect(isQuiet(gone, [], friday)).toBe(false)
+  })
+
+  it('пустая база — не тихий режим, и спрашивать не о чем', () => {
+    expect(isQuiet([], [], friday)).toBe(false)
+    expect(askedDays([], friday)).toEqual([])
   })
 })
 

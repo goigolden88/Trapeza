@@ -296,7 +296,22 @@ describe('«требует внимания» — вчерашние пропу�
   })
 
   it('пустой вчерашний день — все три основных приёма', () => {
-    expect(attentionOf(only(intake), '2026-03-04')[0]).toMatchObject({ count: 3, day: '2026-03-03' })
+    expect(attentionOf(only(intake), '2026-02-12')[0]).toMatchObject({ count: 3, day: '2026-02-11' })
+  })
+
+  it('перерыв: три пустых дня названы, дальше — и через три недели — пусто; вернулся — тоже — Р-80', () => {
+    const counts = ['2026-02-12', '2026-02-13', '2026-02-14', '2026-02-15', '2026-03-03'].map(
+      (day) => attentionOf(only(intake), day)[0]?.count ?? 0,
+    )
+    expect(counts).toEqual([3, 3, 3, 0, 0])
+    const back = [...intake, eaten('2026-03-03', 'lunch', 'Щи')]
+    expect(attentionOf(only(back), '2026-03-04')).toEqual([])
+    expect(attentionOf(only(back), '2026-03-05')[0]).toMatchObject({ count: 3, day: '2026-03-04' })
+  })
+
+  it('перед вчера — только «Не было»: учёт шёл — Р-80', () => {
+    const skip = { id: '01SKIP', updatedAt: at, date: '2026-02-09', meal: 'dinner' as const }
+    expect(attentionOf(only([], { skips: [skip] }), DAY)[0]).toMatchObject({ count: 3, day: '2026-02-10' })
   })
 
   it('перекус не в счёт; все три записаны — пункта нет', () => {
@@ -325,7 +340,7 @@ describe('«требует внимания» — вчерашние пропу�
     const lunchOnly = [{ id: 'meals:main', updatedAt: at, meals: ['lunch' as const] }]
     expect(attentionOf(only(intake, { meals: lunchOnly }), DAY)).toEqual([])
     const noBreakfast = [{ id: 'meals:main', updatedAt: at, meals: ['lunch' as const, 'dinner' as const] }]
-    expect(attentionOf(only(intake, { meals: noBreakfast }), '2026-03-04')[0]).toMatchObject({
+    expect(attentionOf(only(intake, { meals: noBreakfast }), '2026-02-12')[0]).toMatchObject({
       count: 2,
       basis: 'Нет ни записи, ни отметки «Не было»: обед, ужин; основные приёмы — обед, ужин',
     })
