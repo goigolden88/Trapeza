@@ -130,6 +130,32 @@ describe('что предложить — Р-29', () => {
     expect(usualOffer('breakfast', dayN(5), [gone], history, dishes)?.source).toEqual({ kind: 'usual', meals: 2 })
     expect(usualOffer('lunch', dayN(5), [], history, dishes)).toBeNull()
   })
+
+  describe('архивное — Р-76', () => {
+    const withArchive = (...names: string[]) => {
+      const map = new Map(dishes)
+      for (const name of names) map.set(`dish:${name}`, { id: `dish:${name}`, updatedAt: at, name, archived: true })
+      return map
+    }
+    const two = [...history, eaten(dayN(0), 'breakfast', 'компот'), eaten(dayN(1), 'breakfast', 'компот')]
+
+    it('обычное блюдо в архиве не предлагается; из двух остаётся живое, основание прежнее', () => {
+      expect(usualOffer('breakfast', dayN(5), [], two, withArchive('каша'))).toEqual({
+        items: [{ dishId: 'dish:компот' }],
+        source: { kind: 'usual', meals: 2 },
+      })
+    })
+
+    it('остались одни архивные — предложения нет', () => {
+      expect(usualOffer('breakfast', dayN(5), [], two, withArchive('каша', 'компот'))).toBeNull()
+    })
+
+    it('свой шаблон — приёма и дня — ставит архивное по-прежнему — Р-42', () => {
+      const archived = withArchive('яйца', 'чай')
+      expect(usualOffer('breakfast', dayN(5), [mealTemplate], history, archived)?.items).toEqual([{ dishId: 'dish:яйца', portions: 2 }])
+      expect(usualOffer('breakfast', dayN(5), [dayTemplate], history, archived)?.items).toEqual([{ dishId: 'dish:чай' }])
+    })
+  })
 })
 
 describe('о каких приёмах спросить — Р-29', () => {

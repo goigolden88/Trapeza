@@ -162,7 +162,9 @@ function strip(items: ReturnType<typeof itemsForMeal>): RepeatItem[] {
 /**
  * Что предложить приёму (Р-29) — первое, что есть: первый шаблон приёма,
  * этот приём из первого шаблона дня, обычные блюда. Блюда, которых
- * в справочнике нет, не предлагаются. Нечего — null.
+ * в справочнике нет, не предлагаются; архивные — только из своего шаблона
+ * (Р-42): обычные блюда — подсказка приложения, и архива в ней нет (Р-76).
+ * Нечего — null.
  */
 export function usualOffer(
   meal: Meal,
@@ -183,7 +185,7 @@ export function usualOffer(
   }
   const usual = usualDishes(intake, meal, day)
   if (usual) {
-    const items = liveItems(usual.items, dishes)
+    const items = liveItems(usual.items, dishes).filter((item) => !dishes.get(item.dishId)?.archived)
     if (items.length > 0) return { items, source: { kind: 'usual', meals: usual.meals } }
   }
   return null

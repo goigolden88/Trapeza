@@ -102,8 +102,11 @@ export type ShoppingLine = {
 
 export type ShoppingGroup = { aisle: Aisle; lines: ShoppingLine[] }
 
-/** Блюдо окна без состава: на «Блюда» — по названию. */
+/** Блюдо окна, в котором чего-то не хватает — состава или веса порции: на «Блюда» — по названию. */
 export type MissingDish = { id: string; name: string }
+
+/** Записи в граммах у блюд без веса порции — посчитаны одной порцией (Р-18): сколько их и чьи. */
+export type AssumedRecords = { records: number; dishes: MissingDish[] }
 
 export type Shopping = {
   /** От первой недели в счёте до последней; null — полных недель с записями нет. */
@@ -120,6 +123,8 @@ export type Shopping = {
   notAtHome: number
   /** Блюда окна без состава, по названию. */
   missing: MissingDish[]
+  /** Записи окна в граммах без веса порции, попавшие в список; блюда — по названию. */
+  assumed: AssumedRecords
 }
 
 /** Сумма строки списка: продукт и единица. */
@@ -143,6 +148,10 @@ function mostFrequent<T>(counts: ReadonlyMap<T, number>, tie: (a: T, b: T) => nu
 
 const byName = (a: string, b: string) => a.localeCompare(b, 'ru')
 
+/** Блюда «id → название» — списком по названию. */
+const dishRows = (names: ReadonlyMap<string, string>): MissingDish[] =>
+  [...names].map(([id, name]) => ({ id, name })).sort((a, b) => byName(a.name, b.name))
+
 /** С заглавной ли: в списке «Укроп» читается лучше, чем «укроп». */
 const capital = (text: string) => (text !== text.toLocaleLowerCase('ru') && text[0] === text[0]?.toLocaleUpperCase('ru') ? 1 : 0)
 
@@ -156,7 +165,8 @@ const bySpelling = (a: string, b: string) => capital(b) - capital(a) || byName(a
  * забытые в учёте дни список не занижают. Продукт «по вкусу» — строкой без
  * числа, если того же продукта нет с количеством. Написание и отдел — самые
  * частые среди строк состава блюд окна; отдела нет ни у одной — «Прочее».
- * Продукты из `home` уходят из списка в `home`.
+ * Продукты из `home` уходят из списка в `home`. Граммы без веса порции — одна
+ * порция: такие записи блюд с составом названы в `assumed` (Р-01).
  */
 export function shoppingList(
   intake: readonly Intake[],
@@ -171,6 +181,8 @@ export function shoppingList(
   const products = new Map<string, Product>()
   const notAtHome = new Set<string>()
   const missing = new Map<string, string>()
+  const assumedDishes = new Map<string, string>()
+  let assumedRecords = 0
   // Написание и отдел считаются по строкам состава, а не по записям: блюдо — один раз.
   const seen = new Set<string>()
 
@@ -191,7 +203,11 @@ export function shoppingList(
       notAtHome.add(dish.id)
       continue
     }
-    const { portions } = recordPortions(record, dish)
+    const { portions, assumed } = recordPortions(record, dish)
+    if (assumed) {
+      assumedRecords += 1
+      assumedDishes.set(dish.id, dish.name)
+    }
     const first = !seen.has(dish.id)
     seen.add(dish.id)
     for (const row of ingredients) {
@@ -257,7 +273,8 @@ export function shoppingList(
     groups,
     home: [...homeLines].map(([key, product]) => ({ key, product })),
     notAtHome: notAtHome.size,
-    missing: [...missing].map(([id, name]) => ({ id, name })).sort((a, b) => byName(a.name, b.name)),
+    missing: dishRows(missing),
+    assumed: { records: assumedRecords, dishes: dishRows(assumedDishes) },
   }
 }
 
@@ -383,6 +400,12 @@ export function notAtHomeText(count: number): string {
 /** «7 блюд без состава — не в списке». */
 export function missingText(count: number): string {
   return `${count} ${plural(count, FORMS.dish)} без состава — не в списке`
+}
+
+/** «3 записи в граммах без веса порции — посчитаны одной порцией» (Р-18). */
+export function assumedText(count: number): string {
+  const counted = plural(count, ['посчитана', 'посчитаны', 'посчитаны'])
+  return `${count} ${plural(count, FORMS.record)} в граммах без веса порции — ${counted} одной порцией`
 }
 
 /**

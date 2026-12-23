@@ -88,6 +88,15 @@ const choose = (name, label) => async () => {
   })()`)
 }
 
+/** Стирает поле раскрытого блюда — так, чтобы это увидел React. */
+const clear = (name) => async () => {
+  await run(`(() => {
+    const input = document.querySelector('.cat__body [name="${name}"]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+}
+
 /** Поле под палец: подпись есть, высота — не ниже 44 px. */
 const fieldFits = (name) => `(() => {
   const el = document.querySelector('[name="${name}"]')
@@ -150,6 +159,23 @@ const SCREENS = [
     ],
   },
   { name: 'shopping', route: '/shopping', title: 'Покупки', ready: exists('.shop-item') },
+  {
+    name: 'shopping-grams',
+    route: '/dishes',
+    title: 'Блюда',
+    ready: exists('.dish-group'),
+    // В демо вес порции есть у всех; у гречки он стёрт формой — её записи в граммах названы на «Покупках».
+    steps: [
+      [tap('.fold__btn', 'Каши'), exists('.cat__name')],
+      [tap('.cat__name', 'Гречка'), exists('.cat__body [name="dish-portionGrams"]')],
+      [clear('dish-portionGrams'), `document.querySelector('.cat__body [name="dish-portionGrams"]').value === ''`],
+      [tap('.cat__body button[type="submit"]', 'Сохранить'), `!${exists('.cat__body')}`],
+      [
+        () => run(`location.hash = '/shopping'`),
+        `${exists('.shop-item')} && [...document.querySelectorAll('.fold__btn')].some((el) => /в граммах без веса порции/.test(el.textContent))`,
+      ],
+    ],
+  },
   { name: 'feed', route: '/feed', title: 'Лента', ready: exists('.feed__row') },
   { name: 'settings', route: '/settings', title: 'Настройки', ready: exists('.fold__btn') },
   { name: 'help', route: '/help', title: 'Справка', ready: exists('.fold__btn') },
