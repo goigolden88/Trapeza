@@ -7,7 +7,7 @@ import {
   basisText,
   BOUGHT_KEY,
   DEFAULT_SHOPPING_DAYS,
-  emptyText,
+  EMPTY_TEXT,
   fewText,
   groupTotal,
   HOME_KEY,
@@ -108,11 +108,11 @@ export function Shopping() {
   const dishes = new Map(food.data.dishes.map((each) => [each.id, each]))
   const list = shoppingList(food.data.intake, dishes, today, homeSet)
 
-  if (list.logged === 0) {
+  if (list.window === null) {
     return (
       <>
         {header}
-        <p className="stub">{emptyText(list.window)}</p>
+        <p className="stub">{EMPTY_TEXT}</p>
       </>
     )
   }
@@ -147,8 +147,8 @@ export function Shopping() {
   return (
     <>
       {header}
-      {/* Число — с основанием (Р-01): по скольким дням учёта посчитано. */}
-      <p className="muted shop__basis">{basisText(list)}</p>
+      {/* Число — с основанием (Р-01): какие это недели и сколько в них дней учёта (Р-71). */}
+      <p className="muted shop__basis">{basisText(list.window, list)}</p>
       {few && <p className="shop__few">{few}</p>}
       {error && <p className="error">{error}</p>}
 

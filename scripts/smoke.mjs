@@ -2084,7 +2084,7 @@ async function shoppingScenario() {
     'демо: «Покупки» — тележка ведёт на #/shopping, чипы периода, основание, строки, «не готовится дома» и «без состава» — Р-67',
     hash === '#/shopping' &&
       JSON.stringify(chips) === JSON.stringify([['3 дня', 'false'], ['Неделя', 'true'], ['2 недели', 'false']]) &&
-      /по \d+ неделям до \d\d\.\d\d — учёт в \d+ дн\S* из \d+/.test(shop.replace(/ /g, ' ')) &&
+      /по \d+ недел\S+ с записями, \d+.* \d{4} — учёт в \d+ дн\S* из \d+/.test(shop.replace(/ /g, ' ')) &&
       layout?.rows > 0 &&
       has(shop, '1 блюдо не готовится дома — не в списке') &&
       /\d+ блюд\S* без состава — не в списке/.test(shop.replace(/ /g, ' ')),
@@ -2094,6 +2094,29 @@ async function shoppingScenario() {
     'на 360×640 «Покупки» вбок не листаются, кнопки строк не меньше 44, надписи целиком',
     layout?.sideways === 0 && layout.small.length === 0 && layout.cut.length === 0,
     JSON.stringify(layout),
+  )
+
+  // Основание называет дни (Р-71) и на самом узком телефоне переносится, а не распирает страницу.
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(300)
+  const basis = await run(`(() => {
+    const el = document.querySelector('.shop__basis')
+    if (!el) return null
+    const box = el.getBoundingClientRect()
+    const width = document.documentElement.clientWidth
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    return {
+      text: el.textContent.trim(),
+      lines: new Set([...range.getClientRects()].map((row) => Math.round(row.top))).size,
+      cut: el.scrollWidth > el.clientWidth || box.left < 0 || box.right > width,
+      sideways: document.documentElement.scrollWidth - width,
+    }
+  })()`)
+  check(
+    'на 320×640 основание «Покупок» переносится целиком, страница вбок не листается — Р-71',
+    basis !== null && basis.lines > 1 && basis.cut === false && basis.sideways === 0,
+    JSON.stringify(basis),
   )
   await send('Emulation.clearDeviceMetricsOverride')
   await sleep(300)

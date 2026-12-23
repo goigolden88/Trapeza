@@ -4,7 +4,7 @@ import {
   arrangeLines,
   basisText,
   BIG_FROM,
-  emptyText,
+  EMPTY_TEXT,
   fewText,
   groupTitle,
   groupTotal,
@@ -28,7 +28,7 @@ import {
   type ShoppingLine,
 } from './shopping.ts'
 
-/** Пятница 18.12.2026: неделя с 14.12, окно — 16.11…13.12. */
+/** Пятница 18.12.2026: текущая неделя — с 14.12, при записях подряд окно — 16.11…13.12. */
 const TODAY = '2026-12-18'
 
 const AT = '2026-11-01T10:00:00.000Z'
@@ -63,28 +63,71 @@ function daysFrom(from: string, count: number): string[] {
 
 const BUCKWHEAT = dish('Гречка', [{ product: 'Гречка', amount: 80, unit: 'g', aisle: 'grocery' }])
 
-describe('окно — полные недели до текущей', () => {
-  it('четыре недели пн–вс, кончая воскресеньем перед текущей', () => {
-    expect(shoppingWindow(TODAY)).toEqual({ from: '2026-11-16', to: '2026-12-13' })
+/** Гречка каждый день: `count` дней подряд с `from`. */
+const buckwheat = (from: string, count: number) => daysFrom(from, count).map((date) => eat(date, BUCKWHEAT.id))
+
+describe('окно — последние полные недели с записями (Р-71)', () => {
+  it('записи подряд — четыре недели пн–вс, кончая воскресеньем перед текущей', () => {
+    const intake = buckwheat('2026-10-26', 54) // по 18.12 включительно
+    expect(shoppingWindow(intake, TODAY)).toEqual({ period: { from: '2026-11-16', to: '2026-12-13' }, days: 28 })
     // Понедельник — уже текущая неделя: она не в счёт.
-    expect(shoppingWindow('2026-12-14')).toEqual({ from: '2026-11-16', to: '2026-12-13' })
-    expect(shoppingWindow('2026-12-13')).toEqual({ from: '2026-11-09', to: '2026-12-06' })
+    expect(shoppingWindow(intake, '2026-12-14')).toEqual({ period: { from: '2026-11-16', to: '2026-12-13' }, days: 28 })
+    expect(shoppingWindow(intake, '2026-12-13')).toEqual({ period: { from: '2026-11-09', to: '2026-12-06' }, days: 28 })
   })
 
-  it('стык месяцев и года', () => {
-    expect(shoppingWindow('2026-12-09')).toEqual({ from: '2026-11-09', to: '2026-12-06' })
-    expect(shoppingWindow('2027-01-06')).toEqual({ from: '2026-12-07', to: '2027-01-03' })
+  it('после перерыва список тот же, сколько бы он ни длился', () => {
+    const soup = dish('Суп', [{ product: 'Картофель', amount: 100, unit: 'g', aisle: 'produce' }])
+    const intake = daysFrom('2026-06-01', 28).map((date, at) => eat(date, at % 3 === 0 ? soup.id : BUCKWHEAT.id))
+    const dishes = mapOf([BUCKWHEAT, soup])
+    const fresh = shoppingList(intake, dishes, '2026-07-01')
+    expect(fresh).toMatchObject({ window: { from: '2026-06-01', to: '2026-06-28' }, windowDays: 28, logged: 28 })
+    expect(fresh.groups).toHaveLength(2)
+    for (const today of ['2026-07-20', '2026-07-27', '2026-09-01']) expect(shoppingList(intake, dishes, today)).toEqual(fresh)
+  })
+
+  it('перерыв посередине: три недели, месяц пусто, неделя — в счёте четыре', () => {
+    const intake = [...buckwheat('2026-06-01', 21), ...buckwheat('2026-07-20', 7)]
+    const list = shoppingList(intake, mapOf([BUCKWHEAT]), '2026-07-29')
+    expect(list).toMatchObject({ window: { from: '2026-06-01', to: '2026-07-26' }, windowDays: 28, logged: 28 })
+    expect(flat(list, 7)).toEqual(['— Гречка 560 г'])
+  })
+
+  it('недель с записями меньше четырёх — по тем, что есть', () => {
+    const list = shoppingList(buckwheat('2026-11-30', 14), mapOf([BUCKWHEAT]), TODAY)
+    expect(list).toMatchObject({ window: { from: '2026-11-30', to: '2026-12-13' }, windowDays: 14, logged: 14 })
+  })
+
+  it('одна запись после перерыва — её неделя в счёте', () => {
+    const intake = [...buckwheat('2026-06-01', 28), eat('2026-08-05', BUCKWHEAT.id)]
+    const list = shoppingList(intake, mapOf([BUCKWHEAT]), '2026-08-12')
+    expect(list).toMatchObject({ window: { from: '2026-06-08', to: '2026-08-09' }, windowDays: 28, logged: 22 })
+  })
+
+  it('удалённая запись, кривая дата и текущая неделя недели не дают', () => {
+    const extra = [
+      eat('2026-11-18', BUCKWHEAT.id, { deleted: true }),
+      eat('2026-11-31', BUCKWHEAT.id),
+      eat('вчера', BUCKWHEAT.id),
+      eat('2026-12-14', BUCKWHEAT.id),
+      eat('2026-12-18', BUCKWHEAT.id),
+    ]
+    expect(shoppingWindow(extra, TODAY)).toBeNull()
+    expect(shoppingList(extra, mapOf([BUCKWHEAT]), TODAY)).toMatchObject({ window: null, windowDays: 0, logged: 0, groups: [] })
+    const list = shoppingList([...buckwheat('2026-11-02', 7), ...extra], mapOf([BUCKWHEAT]), TODAY)
+    expect(list).toMatchObject({ window: { from: '2026-11-02', to: '2026-11-08' }, windowDays: 7, logged: 7 })
+  })
+
+  it('стык года', () => {
     const intake = [eat('2026-12-07', BUCKWHEAT.id), eat('2027-01-03', BUCKWHEAT.id), eat('2027-01-04', BUCKWHEAT.id)]
     const list = shoppingList(intake, mapOf([BUCKWHEAT]), '2027-01-06')
-    expect(list.logged).toBe(2)
-    expect(list.windowDays).toBe(28)
+    expect(list).toMatchObject({ window: { from: '2026-12-07', to: '2027-01-03' }, windowDays: 14, logged: 2 })
   })
 
-  it('текущая неделя и записи раньше окна не в счёт', () => {
-    const intake = [eat('2026-12-14', BUCKWHEAT.id), eat('2026-12-18', BUCKWHEAT.id), eat('2026-11-15', BUCKWHEAT.id)]
-    const list = shoppingList(intake, mapOf([BUCKWHEAT]), TODAY)
-    expect(list.logged).toBe(0)
-    expect(list.groups).toEqual([])
+  it('записи раньше четырёх недель с записями не в счёт', () => {
+    const intake = [eat('2026-11-15', 'dish:чай'), ...buckwheat('2026-11-16', 28)]
+    const list = shoppingList(intake, mapOf([BUCKWHEAT, dish('Чай')]), TODAY)
+    expect(list.logged).toBe(28)
+    expect(list.missing).toEqual([])
   })
 })
 
@@ -233,10 +276,10 @@ describe('расчёт', () => {
     ])
   })
 
-  it('пустое окно', () => {
+  it('записей нет — окна нет', () => {
     const list = shoppingList([], new Map(), TODAY)
-    expect(list).toMatchObject({ logged: 0, groups: [], home: [], notAtHome: 0, missing: [], windowDays: 28 })
-    expect(emptyText(list.window)).toBe('За 4 недели до 14.12 записей нет — считать не из чего')
+    expect(list).toEqual({ window: null, logged: 0, groups: [], home: [], notAtHome: 0, missing: [], windowDays: 0 })
+    expect(EMPTY_TEXT).toBe('Полных недель с записями ещё нет — считать не из чего. Текущая неделя войдёт в счёт, когда закончится')
   })
 })
 
@@ -325,8 +368,15 @@ describe('итог отдела', () => {
 
 describe('тексты', () => {
   it('основание, мало данных, периоды', () => {
-    expect(basisText({ window: shoppingWindow(TODAY), windowDays: 28, logged: 25 })).toBe('по 4 неделям до 14.12 — учёт в 25 днях из 28')
-    expect(basisText({ window: shoppingWindow(TODAY), windowDays: 28, logged: 1 })).toBe('по 4 неделям до 14.12 — учёт в 1 дне из 28')
+    expect(basisText({ from: '2026-06-01', to: '2026-06-28' }, { windowDays: 28, logged: 26 })).toBe(
+      'по 4 неделям с записями, 1–28 июня 2026 — учёт в 26 днях из 28',
+    )
+    expect(basisText({ from: '2026-12-07', to: '2027-01-03' }, { windowDays: 14, logged: 2 })).toBe(
+      'по 2 неделям с записями, 7 декабря 2026 – 3 января 2027 — учёт в 2 днях из 14',
+    )
+    expect(basisText({ from: '2026-11-30', to: '2026-12-06' }, { windowDays: 7, logged: 1 })).toBe(
+      'по 1 неделе с записями, 30 ноября – 6 декабря 2026 — учёт в 1 дне из 7',
+    )
     expect(fewText(SHOPPING_MIN_DAYS - 1)).toBe('мало данных: учёт в 6 днях')
     expect(fewText(SHOPPING_MIN_DAYS)).toBeNull()
     expect(SHOPPING_PERIODS.map(periodChip)).toEqual(['3 дня', 'Неделя', '2 недели'])
