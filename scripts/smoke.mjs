@@ -1130,7 +1130,7 @@ async function scenario() {
   // ─ Состав блюда (Р-66): у борща и компота — дописанный импортом выше, у щей —
   // заведённый формой и переживший сохранение рецепта. В списке — пометка,
   // в форме блюда — строки полями по порядку; `[]` — флажок «Не готовится дома»,
-  // строки спрятаны. До слияния с «БОРЩом» ниже: его поздняя правка — без состава.
+  // строки спрятаны. Состав борща переживёт и слияние с пустым «БОРЩом» ниже (Р-73).
   const card = async (name) => {
     const rowOf = `startsWith('.cat__name', ${JSON.stringify(name)})?.closest('.cat')`
     // Блок «Состав» именно этого блюда: открытой может быть и другая карточка.
@@ -1206,7 +1206,8 @@ async function scenario() {
   )
 
   // ─ Слияние одноимённых (Р-12): «БОРЩ» с другого устройства, пришедший
-  // копией, сливается с «Борщом» сам — содержимое от поздней правки.
+  // копией, сливается с «Борщом» сам — содержимое от поздней правки, а чего
+  // в ней нет — состава, — остаётся от прежнего (Р-73).
   await go('/settings')
   const twin = join(profile, 'twin.json')
   writeFileSync(
@@ -1231,8 +1232,8 @@ async function scenario() {
   await sleep(500)
   const merged = await screen()
   check(
-    'одноимённое блюдо из копии слилось само — одно, с калорийностью поздней правки',
-    /Найдено 1 из 3 блюд(?!а)/.test(merged) && has(merged, 'БОРЩ · 55 ккал/100 г'),
+    'одноимённое блюдо из копии слилось само — одно, с калорийностью поздней правки, состав на месте — Р-12, Р-73',
+    /Найдено 1 из 3 блюд(?!а)/.test(merged) && has(merged, 'БОРЩ · 55 ккал/100 г · состав'),
     `${line(merged, 'Найдено')}; ${line(merged, 'борщ')}`,
   )
 
@@ -1795,8 +1796,12 @@ async function removeScenario() {
     `${JSON.stringify(categoriesTab)}; после «Назад» ${JSON.stringify(backTab)}`,
   )
   await unfold('Новое блюдо')
+  await unfold('Рецепт')
   for (const name of [gone, kept]) {
     await act(`set(document.querySelector('[name="dish-name"]'), ${JSON.stringify(name)})`)
+    await sleep(200)
+    // Рецепт — только у удаляемого: он перейдёт к оставшемуся (Р-73).
+    if (name === gone) await act(`set(document.querySelector('[name="dish-recipe"]'), 'Творог, мука')`)
     await sleep(200)
     await act(pickOption(`document.querySelector('[name="dish-category"]')`, from))
     await sleep(200)
@@ -1820,9 +1825,29 @@ async function removeScenario() {
   await sleep(400)
   await act(pickOption(`${rowOf(gone)}.querySelector('[name="dish-move-target"]')`, kept))
   await sleep(300)
+  // Р-73: что перейдёт, сказано до удаления; список — обычное поле с подписью.
+  const moveForm = await run(`(() => {
+    const select = ${rowOf(gone)}?.querySelector('[name="dish-move-target"]')
+    return {
+      label: select?.closest('label.field')?.querySelector('span')?.textContent.trim(),
+      height: select?.getBoundingClientRect().height,
+      text: select?.closest('.form')?.innerText ?? '',
+    }
+  })()`)
   await act(`[...(${rowOf(gone)}?.querySelectorAll('button') ?? [])].find((el) => el.textContent.trim() === 'Перенести и удалить')?.click()`)
   await sleep(1000)
-  const dishNames = await run(`[...document.querySelectorAll('li.cat .cat__name')].map((el) => el.textContent.trim().split(' · ')[0])`)
+  const dishRows = await run(`[...document.querySelectorAll('li.cat .cat__name')].map((el) => el.textContent.trim())`)
+  const dishNames = dishRows?.map((each) => each.split(' · ')[0])
+  const moveNote = `В «${kept}» перейдёт рецепт — там пусто.`
+  check(
+    'перед «Перенести и удалить» сказано, что перейдёт; список — поле с подписью не ниже 44 px; рецепт — у оставшегося — Р-73',
+    moveForm?.label === 'Куда перенести записи' &&
+      moveForm.height >= 44 &&
+      has(moveForm.text, moveNote) &&
+      !has(moveForm.text, 'Калории прошлых записей') &&
+      dishRows?.includes(`${kept} · ккал не известны · рецепт`),
+    `${JSON.stringify(moveForm)}; ${JSON.stringify(dishRows?.filter((each) => each.includes('прогона')))}`,
+  )
   await go('/?day=2026-03-13')
   const moved = await lunchRecords()
   check(
@@ -3070,8 +3095,8 @@ async function syncScenario() {
   await sleep(500)
   const dishes = await screen()
   check(
-    'на «Блюдах» один «Борщ» — с калорийностью поздней правки',
-    /Найдено 1 из 3 блюд(?!а)/.test(dishes) && has(dishes, 'Борщ · 60 ккал/100 г'),
+    'на «Блюдах» один «Борщ» — с калорийностью поздней правки и прежним составом — Р-73',
+    /Найдено 1 из 3 блюд(?!а)/.test(dishes) && has(dishes, 'Борщ · 60 ккал/100 г · состав'),
     `${line(dishes, 'Найдено')}; ${line(dishes, 'ккал/100')}`,
   )
   await go('/?day=2026-02-06')

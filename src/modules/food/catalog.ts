@@ -10,7 +10,8 @@
 
 import { nowIso } from '../../shared/core/dates.ts'
 import type { Category, Dish, Intake, Template, Norm } from '../../app/model.ts'
-import { cleanName, idFor, normName, type Named } from './names.ts'
+import { intakeKcal } from './kcal.ts'
+import { cleanName, idFor, normName, tailedIdFor, type Named } from './names.ts'
 
 /** Всё, что задевает справочник. С надгробиями: по ним видно, какие id заняты. */
 export type CatalogData = {
@@ -148,6 +149,14 @@ export function createDish(dishes: readonly Dish[], name: string, suffix: string
   return dish
 }
 
+/**
+ * Новое блюдо из поиска в приёме (Р-36): известно одно название. Id — с
+ * хвостом (`tailedIdFor`), чтобы пустое не затёрло полное с сервера (Р-73).
+ */
+export function createDishFromSearch(dishes: readonly Dish[], name: string, suffix: string): Dish {
+  return { id: tailedIdFor(dishes, 'dish', name, suffix), updatedAt: nowIso(), name: cleanName(name) }
+}
+
 /** Из архива — в конец списка: прежнее место давно заняли. */
 export function restoreCategory(categories: readonly Category[], category: Category): Category {
   return { ...category, archived: false, order: nextOrder(categories) }
@@ -224,6 +233,82 @@ function moveNorm(norm: Norm, move: (id: string) => string): Norm | null {
   return same ? null : { ...norm, categoryIds }
 }
 
+// ─── Пустое берёт из заполненного (Р-73) ───────────────────────────────────
+
+/**
+ * Чем дополняется блюдо при слиянии и как это назвать на экране. Калории —
+ * парой: ккал на 100 г от одного блюда и на порцию от другого спорили бы.
+ * Названия и архива здесь нет: архив не переходит никогда — иначе только что
+ * записанное блюдо уехало бы в архив.
+ */
+const FILLED: readonly { label: string; plural?: boolean; keys: readonly (keyof DishFields)[] }[] = [
+  { label: 'категория', keys: ['categoryId'] },
+  { label: 'порция', keys: ['portionGrams'] },
+  { label: 'калории', plural: true, keys: ['kcal100', 'kcalPortion'] },
+  { label: 'рецепт', keys: ['recipe'] },
+  { label: 'состав', keys: ['ingredients'] },
+]
+
+/** Поле заполнено. Состав `[]` — «не готовится дома» — тоже заполнен (Р-66). */
+function filledIn(dish: Dish, key: keyof DishFields): boolean {
+  const value = dish[key]
+  return typeof value === 'string' ? value.trim() !== '' : value !== undefined
+}
+
+function copyField<K extends keyof DishFields>(to: Dish, from: Dish, key: K): void {
+  to[key] = from[key]
+}
+
+/** Блюдо, где пустое взято у `from`, и что именно взято. Своё не трогается. */
+function fillFrom(dish: Dish, from: Dish): { dish: Dish; filled: (typeof FILLED)[number][] } {
+  const next = { ...dish }
+  const filled = FILLED.filter(
+    ({ keys }) => !keys.some((key) => filledIn(dish, key)) && keys.some((key) => filledIn(from, key)),
+  )
+  for (const { keys } of filled) {
+    for (const key of keys) if (filledIn(from, key)) copyField(next, from, key)
+  }
+  return { dish: next, filled }
+}
+
+/** Кроме названия у блюда ничего нет — так его заводит поиск в приёме (Р-36). */
+function onlyName(dish: Dish): boolean {
+  return !FILLED.some(({ keys }) => keys.some((key) => filledIn(dish, key)))
+}
+
+/**
+ * Строка под «куда перенести»: что станет с блюдом `moveTo`, если перенести
+ * в него `id`. Что перейдёт — из того же `fillFrom`, что и сам перенос;
+ * калории названы, если хоть одна переезжающая запись посчитается иначе.
+ * Сказать нечего — пусто.
+ */
+export function dishMoveNote(data: CatalogData, id: string, moveTo: string): string {
+  const from = data.dishes.find((each) => each.id === id && !each.deleted)
+  const to = data.dishes.find((each) => each.id === moveTo && !each.deleted && each.id !== id)
+  if (!from || !to) return ''
+
+  const lines: string[] = []
+  const { dish: target, filled } = fillFrom(to, from)
+  if (filled.length > 0) {
+    const labels = filled.map((each) => each.label)
+    const last = labels.pop()
+    const list = labels.length > 0 ? `${labels.join(', ')} и ${last}` : last
+    const verb = filled.length > 1 || filled[0]?.plural ? 'перейдут' : 'перейдёт'
+    lines.push(`В «${to.name}» ${verb} ${list} — там пусто.`)
+  }
+
+  const recounted = data.intake.some((record) => {
+    if (record.deleted || record.dishId !== id) return false
+    const before = intakeKcal(record, from)
+    const after = intakeKcal(record, target)
+    if (before === null || after === null) return before !== after
+    // Одно и то же через граммы и через порцию расходится в последнем знаке дроби.
+    return Math.abs(before - after) > 1e-6
+  })
+  if (recounted) lines.push(`Калории прошлых записей — по блюду «${to.name}».`)
+  return lines.join(' ')
+}
+
 // ─── Удаление с переносом (Р-12) ───────────────────────────────────────────
 
 /**
@@ -257,6 +342,7 @@ export function removeCategoryPlan(data: CatalogData, id: string, moveTo: string
 /**
  * Удаление блюда: надгробие. Записи и шаблоны, где оно стоит, сначала
  * переходят в `moveTo`; есть записи или шаблоны, а переноса нет — null.
+ * Чего у `moveTo` нет, оно берёт у удаляемого (Р-73).
  */
 export function removeDishPlan(data: CatalogData, id: string, moveTo: string | null): CatalogPlan | null {
   const dish = data.dishes.find((each) => each.id === id && !each.deleted)
@@ -270,8 +356,10 @@ export function removeDishPlan(data: CatalogData, id: string, moveTo: string | n
   const plan = emptyPlan()
   plan.dishes.push({ ...dish, deleted: true, ...(target ? { movedTo: target.id } : {}) })
   if (target) {
+    const { dish: next, filled } = fillFrom(target, dish)
+    if (filled.length > 0) plan.dishes.push(next)
     const move = (each: string) => (each === id ? target.id : each)
-    plan.intake = intake.map((record) => ({ ...record, dishId: target.id }))
+    plan.intake =intake.map((record) => ({ ...record, dishId: target.id }))
     plan.templates = templates.flatMap((template) => moveTemplate(template, move) ?? [])
   }
   return plan
@@ -297,6 +385,26 @@ function latestOf<T extends Named & { updatedAt: string }>(group: readonly T[]):
   )
 }
 
+/**
+ * Содержимое одноимённых блюд (Р-73): от самой поздней правки, чего в ней
+ * нет — от следующей по времени, и так по всей группе. Название — от самой
+ * поздней, где есть что-то ещё: «борщ», набранный наспех, не меняет «Борщ».
+ * Архив — как у самой поздней.
+ */
+function mergedDish(group: readonly Dish[]): Dish {
+  const latest = latestOf(group)
+  let dish = latest
+  let named = onlyName(latest) ? undefined : latest
+  let rest = group.filter((each) => each !== latest)
+  while (rest.length > 0) {
+    const next = latestOf(rest)
+    dish = fillFrom(dish, next).dish
+    if (!named && !onlyName(next)) named = next
+    rest = rest.filter((each) => each !== next)
+  }
+  return { ...dish, name: (named ?? latest).name }
+}
+
 /** Содержимое категории — всё, кроме `Base` и `movedTo`. */
 const CATEGORY_CONTENT = ['name', 'order', 'group', 'archived'] as const
 /** Содержимое блюда. Рецепт и состав — тоже содержимое (Р-07, Р-66). */
@@ -316,17 +424,17 @@ function contentOf(value: unknown, field: PropertyKey): unknown {
   return field === 'archived' && !value ? undefined : value
 }
 
-/** Оставшаяся с содержимым поздней правки. Ничего не поменялось — null. */
+/** Оставшаяся с содержимым `content`. Ничего не поменялось — null. */
 function withContent<T extends Named & { movedTo?: string }>(
   survivor: T,
-  latest: T,
+  content: T,
   fields: readonly (keyof T)[],
 ): T | null {
   const next = { ...survivor }
   let changed = survivor.movedTo !== undefined
   delete next.movedTo
   for (const field of fields) {
-    const value = contentOf(latest[field], field)
+    const value = contentOf(content[field], field)
     if (JSON.stringify(value) !== JSON.stringify(contentOf(survivor[field], field))) changed = true
     if (value === undefined) delete next[field]
     else next[field] = value as T[keyof T]
@@ -351,13 +459,14 @@ function destination(moves: Moves, id: string): string | null {
 
 /**
  * Слить одноимённые в одном справочнике: группы по ключу названия, оставшаяся
- * получает содержимое поздней правки, остальные — надгробия с `movedTo`.
+ * получает содержимое группы — `contentFrom`, — остальные — надгробия с `movedTo`.
  * Правки кладутся в `out` по id, чтобы одна запись не попала в план дважды.
  */
 function mergeNamesakes<T extends Named & { updatedAt: string; movedTo?: string }>(
   list: readonly T[],
   prefix: 'cat' | 'dish',
   fields: readonly (keyof T)[],
+  contentFrom: (group: readonly T[]) => T,
   out: Map<string, T>,
 ): Moves {
   const next = new Map<string, string>()
@@ -375,7 +484,7 @@ function mergeNamesakes<T extends Named & { updatedAt: string; movedTo?: string 
   for (const [key, group] of groups) {
     if (group.length < 2) continue
     const survivor = survivorOf(group, prefix, key)
-    const updated = withContent(survivor, latestOf(group), fields)
+    const updated = withContent(survivor, contentFrom(group), fields)
     if (updated) out.set(updated.id, updated)
     for (const each of group) {
       if (each.id === survivor.id) continue
@@ -393,7 +502,8 @@ function mergeNamesakes<T extends Named & { updatedAt: string; movedTo?: string 
  * после прихода данных с сервера или из файла.
  *
  * Одноимённые — регистр, «ё» и пробелы не в счёт — сливаются: остаётся
- * `survivorOf`, содержимое берётся у поздней правки, остальные уходят
+ * `survivorOf`, содержимое берётся у поздней правки, а чего у блюда в ней
+ * нет — у следующей по времени (`mergedDish`, Р-73); остальные уходят
  * надгробием с `movedTo`. Всё, что ссылается на надгробие с `movedTo`, —
  * блюда на категорию, записи и шаблоны на блюдо, нормы на категории —
  * переходит по цепочке туда, куда оно указывает. Кольцо в цепочке или конец
@@ -406,8 +516,8 @@ export function reconcilePlan(data: CatalogData): CatalogPlan {
   const categories = new Map<string, Category>()
   const dishes = new Map<string, Dish>()
 
-  const catMoves = mergeNamesakes(data.categories, 'cat', CATEGORY_CONTENT, categories)
-  const dishMoves = mergeNamesakes(data.dishes, 'dish', DISH_CONTENT, dishes)
+  const catMoves = mergeNamesakes(data.categories, 'cat', CATEGORY_CONTENT, latestOf, categories)
+  const dishMoves = mergeNamesakes(data.dishes, 'dish', DISH_CONTENT, mergedDish, dishes)
   const catOf = (id: string) => destination(catMoves, id) ?? id
   const dishOf = (id: string) => destination(dishMoves, id) ?? id
 

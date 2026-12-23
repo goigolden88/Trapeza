@@ -50,6 +50,22 @@ export function idFor(list: readonly Named[], prefix: IdPrefix, name: string, su
   return taken && !taken.deleted ? `${base}:${suffix}` : base
 }
 
+/**
+ * Id записи, заведённой одним названием, — с хвостом: `dish:борщ:<ULID>` (Р-73).
+ * До первой синхронизации не видно, есть ли такая же на сервере: с id из
+ * названия они встретились бы одной записью, и ядро взяло бы позднюю —
+ * пустую — целиком. С хвостом это одноимённые, их сливает `reconcilePlan`.
+ *
+ * Есть надгробие с этим названием — оживает оно, его id и берётся: сначала
+ * id из названия, иначе наименьший.
+ */
+export function tailedIdFor(list: readonly Named[], prefix: IdPrefix, name: string, suffix: string): string {
+  const base = nameId(prefix, name)
+  const graves = list.filter((each) => each.deleted && (each.id === base || sameName(each.name, name))).map((each) => each.id)
+  if (graves.includes(base)) return base
+  return graves.sort()[0] ?? `${base}:${suffix}`
+}
+
 /** Живая запись с этим названием, архивная тоже. */
 export function findByName<T extends Named>(list: readonly T[], name: string): T | undefined {
   return list.find((each) => !each.deleted && sameName(each.name, name))
