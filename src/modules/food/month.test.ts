@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import type { Category, Dish, Intake, Norm } from '../../app/model.ts'
+import type { Dish,Intake, Norm } from '../../app/model.ts'
 import { monthNormText, monthSummary, viewedMonth } from './month.ts'
 import { indexDays } from './norms.ts'
 
 /**
- * Итог месяца (Р-61). Февраль 2026 начинается в воскресенье: его недели —
- * 26 января – 1 февраля, 2–8, 9–15, 16–22 февраля; неделя 23 февраля –
- * 1 марта — уже мартовская.
+ * Итог месяца (Р-61, Р-72): дни, записи и ккал — по календарю, нормы —
+ * неделями. Февраль 2026 начинается в воскресенье: его недели — 26 января –
+ * 1 февраля, 2–8, 9–15, 16–22 февраля; неделя 23 февраля – 1 марта — уже
+ * мартовская, хотя её дни до 28-го — в феврале.
  */
 
 const at = '2026-02-11T09:00:00.000Z'
 const FEB = '2026-02'
 
-const categories: Category[] = [{ id: 'cat:Сладости', updatedAt: at, name: 'Сладости', order: 1 }]
 const dishes = new Map<string, Dish>(
   (
     [
@@ -31,7 +31,7 @@ function eaten(date: string, dish: string, fields: Partial<Intake> = {}): Intake
 }
 
 function month(intake: Intake[], today: string, norms: Norm[] = [sweet], of = FEB) {
-  return monthSummary(intake, dishes, categories, norms, indexDays(intake, dishes), of, today)
+  return monthSummary(intake, dishes, norms,indexDays(intake, dishes), of, today)
 }
 
 describe('какой месяц — Р-61', () => {
@@ -44,22 +44,46 @@ describe('какой месяц — Р-61', () => {
   })
 })
 
-describe('недели месяца — в месяце своего воскресенья', () => {
-  it('февраль — четыре недели с 26 января по 22 февраля', () => {
+describe('дни, записи и ккал — по календарю, недели — для норм (Р-72)', () => {
+  it('недели февраля для норм — четыре, с 26 января по 22 февраля', () => {
     const feb = month([], '2026-03-10')
     expect(feb.weeks.map((week) => week.from)).toEqual(['2026-01-26', '2026-02-02', '2026-02-09', '2026-02-16'])
     expect(feb.span).toEqual({ from: '2026-01-26', to: '2026-02-22' })
-    expect(feb.days).toBe(28)
   })
 
-  it('записи с 23 февраля — в марте, 1 февраля — в феврале', () => {
-    const intake = [eaten('2026-02-01', 'Каша'), eaten('2026-02-23', 'Каша'), eaten('2026-02-28', 'Каша')]
-    expect(month(intake, '2026-03-10').records).toBe(1)
-    expect(month(intake, '2026-03-10', [sweet], '2026-03').records).toBe(2)
+  it('1 и 23–28 февраля — в феврале, 26–31 января — нет', () => {
+    const january = ['26', '27', '28', '29', '30', '31'].map((day) => eaten(`2026-01-${day}`, 'Торт'))
+    const february = ['01', '23', '24', '25', '26', '27', '28'].map((day) => eaten(`2026-02-${day}`, 'Каша'))
+    const intake = [...january, ...february]
+    const feb = month(intake, '2026-03-10')
+    expect(feb).toMatchObject({ records: 7, logged: 7, elapsed: 28, days: 28 })
+    expect(feb.kcal).toEqual({ kcal: 1400, counted: 7, total: 7 })
+    // Норма судит прежние недели: в первой сладкое — шесть дней января.
+    expect(feb.norms[0]).toMatchObject({ counted: 1, met: 0, open: 0, empty: 3 })
+    expect(month(intake, '2026-03-10', [sweet], '2026-01').records).toBe(6)
+    expect(month(intake, '2026-03-10', [sweet], '2026-03').records).toBe(0)
+  })
+
+  it('28–31 декабря — в декабре и 31-го, и 1-го; январь пуст', () => {
+    const intake = ['28', '29', '30', '31'].map((day) => eaten(`2026-12-${day}`, 'Каша'))
+    const december = { records: 4, logged: 4, elapsed: 31, days: 31, kcal: { kcal: 800, counted: 4, total: 4 } }
+    expect(month(intake, '2026-12-31', [sweet], '2026-12')).toMatchObject({ ...december, current: true })
+    const closed = month(intake, '2027-01-01', [sweet], '2026-12')
+    expect(closed).toMatchObject({ ...december, current: false })
+    expect(closed.span).toEqual({ from: '2026-11-30', to: '2026-12-27' })
+    expect(month(intake, '2027-01-01', [sweet], '2027-01')).toMatchObject({ records: 0, logged: 0, elapsed: 1, current: true })
+  })
+
+  it('месяц идёт, пока сегодня в нём, а не пока идёт его неделя', () => {
+    // 26 января идёт первая февральская неделя, 23 февраля — уже мартовская.
+    expect(month([], '2026-01-26').current).toBe(false)
+    expect(month([], '2026-02-23')).toMatchObject({ current: true, elapsed: 23 })
+    expect(month([], '2026-02-28').current).toBe(true)
+    expect(month([], '2026-03-01').current).toBe(false)
   })
 })
 
-describe('итог месяца — сводка недель (Р-01, Р-61)', () => {
+describe('итог месяца — с основанием (Р-01, Р-61)', () => {
   const intake = [
     eaten('2026-02-02', 'Торт'),
     eaten('2026-02-02', 'Каша'),
@@ -69,15 +93,17 @@ describe('итог месяца — сводка недель (Р-01, Р-61)', (
     eaten('2026-02-17', 'Каша', { portions: 2 }),
   ]
 
-  it('закончившийся: дни учёта из всех дней недель, ккал по известным', () => {
+  it('закончившийся: дни учёта из всех дней месяца, ккал по известным', () => {
     const feb = month(intake, '2026-03-10')
     expect(feb).toMatchObject({ records: 5, logged: 4, elapsed: 28, current: false })
     expect(feb.kcal).toEqual({ kcal: 1200, counted: 4, total: 5 })
   })
 
-  it('идущий: дни — из наступивших, неделя впереди пуста', () => {
+  it('идущий: дни — из наступивших с первого числа', () => {
+    // Запись 17-го — днём вперёд: экран такой не пишет, но в месяце она есть
+    // и в счёте, как день вперёд в сводке недели.
     const feb = month(intake, '2026-02-11')
-    expect(feb).toMatchObject({ records: 4, logged: 3, elapsed: 17, current: true })
+    expect(feb).toMatchObject({ records: 5, logged: 4, elapsed: 11, days: 28, current: true })
   })
 
   it('без записей — ноль записей, а не ноль калорий', () => {

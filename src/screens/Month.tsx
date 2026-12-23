@@ -1,7 +1,7 @@
 import { useSearchParams } from 'react-router-dom'
-import { addMonths, formatPeriod, monthOf, plural, type DateStr, type MonthStr } from '../shared/core/dates.ts'
+import { addMonths, formatPeriod, monthOf, monthPeriod, plural, type DateStr, type MonthStr } from '../shared/core/dates.ts'
 import { FORMS, normRuleText } from '../modules/food/labels.ts'
-import { monthGoing, monthNormText, monthSummary, monthWeeks, viewedMonth } from '../modules/food/month.ts'
+import { monthNormText, monthSummary, viewedMonth } from '../modules/food/month.ts'
 import { indexDays } from '../modules/food/norms.ts'
 import type { Food } from '../modules/food/useFood.ts'
 import { loggedText, weekKcalText } from '../modules/food/week.ts'
@@ -25,9 +25,9 @@ export function ViewToggle({ month, onWeek, onMonth }: { month: boolean; onWeek:
 }
 
 /**
- * «Месяц» на экране «Неделя» (Р-61): итог месяца сводкой его недель — нормы
- * числом недель, дни учёта, ккал в среднем на день учёта. Неделя — в месяце
- * своего воскресенья.
+ * «Месяц» на экране «Неделя» (Р-61): дни учёта и ккал в среднем на день
+ * учёта — по календарю, нормы — числом недель с воскресеньем в этом месяце;
+ * какие это недели, сказано в «Нормах» (Р-72).
  *
  * Месяц — `?m=` рядом с `?w=`: неделя остаётся в адресе, и «Неделя»
  * возвращает к ней. В будущее не листается.
@@ -37,7 +37,6 @@ export function Month({ today, food }: { today: DateStr; food: Food }) {
   const month = viewedMonth(params.get('m'), today)
   const current = monthOf(today)
   const week = params.get('w')
-  const { weeks, span } = monthWeeks(month)
 
   const show = (next: MonthStr) => setParams(week === null ? { m: next } : { w: week, m: next })
   const toWeek = () => setParams(week === null ? {} : { w: week })
@@ -63,8 +62,8 @@ export function Month({ today, food }: { today: DateStr; food: Food }) {
           </button>
         </div>
         <p className="muted">
-          Недели {formatPeriod(span)}
-          {monthGoing(weeks, today) && ' · идёт'}
+          {formatPeriod(monthPeriod(month))}
+          {month === current && ' · идёт'}
         </p>
         {month !== current && (
           <button type="button" className="link-btn" onClick={() => show(current)}>
@@ -82,7 +81,7 @@ export function Month({ today, food }: { today: DateStr; food: Food }) {
 function MonthBody({ month, today, data }: { month: MonthStr; today: DateStr; data: Data }) {
   const dishes = new Map(data.dishes.map((dish) => [dish.id, dish]))
   const index = indexDays(data.intake, dishes)
-  const summary = monthSummary(data.intake, dishes, data.categories, data.norms, index, month, today)
+  const summary = monthSummary(data.intake, dishes, data.norms, index, month, today)
 
   // Пустой месяц — словами, а не нулями: «не ел» и «не записывал» учёт не различает.
   if (summary.records === 0) return <p className="lead">Записей нет</p>
@@ -95,16 +94,19 @@ function MonthBody({ month, today, data }: { month: MonthStr; today: DateStr; da
         {summary.norms.length === 0 ? (
           <p className="muted">Норм пока нет — их заводят на «Неделе».</p>
         ) : (
-          <ul className="plain">
-            {summary.norms.map((line) => (
-              <li key={line.norm.id} className="norm">
-                <p>
-                  {line.norm.name}: {monthNormText(line)}
-                </p>
-                <p className="muted">{normRuleText(line.norm)} в неделю</p>
-              </li>
-            ))}
-          </ul>
+          <>
+            <p className="muted">Недели {formatPeriod(summary.span)}</p>
+            <ul className="plain">
+              {summary.norms.map((line) => (
+                <li key={line.norm.id} className="norm">
+                  <p>
+                    {line.norm.name}: {monthNormText(line)}
+                  </p>
+                  <p className="muted">{normRuleText(line.norm)} в неделю</p>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </Fold>
       {kcal && (

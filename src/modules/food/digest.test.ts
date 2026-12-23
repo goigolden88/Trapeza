@@ -176,17 +176,38 @@ describe('нормы — вердикт экрана «Неделя» (Р-24, Р
   })
 })
 
-describe('месяц — сводка недель экрана, неделя — в месяце воскресенья (Р-61)', () => {
-  // Февраль: недели 26 января – 22 февраля; идёт третья, четвёртая впереди.
+describe('месяц — дни по календарю, нормы — неделями с воскресеньем в нём (Р-61, Р-72)', () => {
+  // Февраль: недели норм — 26 января – 22 февраля; идёт третья, четвёртая впереди.
   const [, , previous, current] = summary(data, DAY).periods
 
-  it('концы — календарные, как дало ядро; недели — в основании', () => {
+  it('концы — календарные, как дало ядро; дни — из наступивших в месяце', () => {
     expect(current).toMatchObject({ from: '2026-02-01', to: '2026-02-28', through: DAY })
-    expect(metric(current, 'intake.logged')).toMatchObject({
-      value: { n: 7, unit: 'days' },
-      basis: 'Из 17 наступивших дней; недели 26 января – 22 февраля 2026',
+    expect(metric(current, 'intake.logged')).toMatchObject({ value: { n: 7, unit: 'days' }, basis: 'Из 11 наступивших дней' })
+    expect(metric(current, 'intake.records')).toMatchObject({ value: { n: 9 }, basis: 'Учёт в 7 днях из 11 наступивших' })
+  })
+
+  it('28–31 декабря — в декабре и 31-го, и 1-го; январь пуст', () => {
+    const late = { ...data, intake: ['28', '29', '30', '31'].map((day) => eaten(`2026-12-${day}`, 'lunch', 'Щи')) }
+
+    const running = summary(late, '2026-12-31').periods[3]
+    expect(running).toMatchObject({ from: '2026-12-01', to: '2026-12-31', through: '2026-12-31' })
+    expect(metric(running, 'intake.logged')).toMatchObject({ value: { n: 4 }, basis: 'Из 31 наступившего дня' })
+    expect(metric(running, 'intake.records').value).toMatchObject({ n: 4 })
+    expect(metric(running, 'kcal.perDay').value).toMatchObject({ n: 200 })
+
+    const [, , december, january] = summary(late, '2027-01-01').periods
+    expect(december).toMatchObject({ from: '2026-12-01', through: null })
+    expect(metric(december, 'intake.logged')).toMatchObject({ value: { n: 4 }, basis: 'Из 31 дня' })
+    expect(metric(december, 'norm.01NORMSWEET').basis).toMatch(/; недели 30 ноября – 27 декабря 2026$/)
+    expect(january?.metrics).toEqual({
+      unknown: UNKNOWN.noData,
+      text: 'За месяц ни одной записи: «не ел» и «не записывал» учёт не различает',
     })
-    expect(metric(current, 'intake.records')).toMatchObject({ value: { n: 9 }, basis: 'Учёт в 7 днях из 17 наступивших' })
+  })
+
+  it('идущий после своей последней недели — всё ещё из наступивших', () => {
+    const month = summary(data, '2026-02-23').periods[3]
+    expect(metric(month, 'intake.logged').basis).toBe('Из 23 наступивших дней')
   })
 
   it('ккал в среднем на день учёта — по скольким записям', () => {
@@ -196,13 +217,13 @@ describe('месяц — сводка недель экрана, неделя �
     })
   })
 
-  it('норма — числом выполненных недель, с правилом и неделями вне счёта', () => {
+  it('норма — числом выполненных недель, с правилом, неделями вне счёта и их днями', () => {
     expect(metric(current, 'norm.01NORMSWEET')).toEqual({
       key: 'norm.01NORMSWEET',
       label: 'Норма: Сладкое',
       value: { n: 0, unit: 'count' },
       basis:
-        'не больше 2 дней в неделю: выполнена в 0 неделях из 1 · 1 неделя без записей · идущая неделя пока не ясна',
+        'не больше 2 дней в неделю: выполнена в 0 неделях из 1 · 1 неделя без записей · идущая неделя пока не ясна; недели 26 января – 22 февраля 2026',
     })
     expect(metricsOf(current).some((each) => each.key === 'norm.01NORMGONE')).toBe(false)
   })
@@ -212,10 +233,10 @@ describe('месяц — сводка недель экрана, неделя �
     expect(metric(month, 'norm.01NORMSWEET').value).toMatchObject({ unknown: UNKNOWN.notEnough })
   })
 
-  it('закончившийся — из всех дней его недель', () => {
-    const march = summary(data, '2026-03-04').periods[2]
-    expect(march).toMatchObject({ from: '2026-02-01', through: null })
-    expect(metric(march, 'intake.logged').basis).toBe('Из 28 дней; недели 26 января – 22 февраля 2026')
+  it('закончившийся — из всех дней месяца', () => {
+    const february = summary(data, '2026-03-04').periods[2]
+    expect(february).toMatchObject({ from: '2026-02-01', through: null })
+    expect(metric(february, 'intake.logged').basis).toBe('Из 28 дней')
   })
 
   it('месяц без записей — no-data целиком', () => {

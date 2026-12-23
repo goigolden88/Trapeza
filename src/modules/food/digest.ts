@@ -120,17 +120,15 @@ function weekMetrics(data: DigestData, dishes: ReadonlyMap<string, Dish>, index:
 }
 
 /**
- * Месяц — сводка его недель (Р-61): дни учёта, записи, ккал в день учёта
- * и нормы числом выполненных недель — теми же функциями, что экран. Концы
- * отрезка — календарные, как дало ядро; какие недели в счёте — в основании.
+ * Месяц — тем же расчётом, что экран (Р-61): дни учёта, записи и ккал в день
+ * учёта — по календарю, в концах отрезка ядра; нормы — числом выполненных
+ * недель, и какие недели в счёте — в их основании (Р-72).
  */
 function monthMetrics(data: DigestData, dishes: ReadonlyMap<string, Dish>, index: DayIndex, from: DateStr, day: DateStr): Metric[] | Unknown {
-  const month = monthSummary(data.intake, dishes, data.categories, data.norms, index, monthOf(from), day)
+  const month = monthSummary(data.intake, dishes, data.norms, index, monthOf(from), day)
   if (month.records === 0) {
-    return { unknown: UNKNOWN.noData, text: 'За недели месяца ни одной записи: «не ел» и «не записывал» учёт не различает' }
+    return { unknown: UNKNOWN.noData, text: 'За месяц ни одной записи: «не ел» и «не записывал» учёт не различает' }
   }
-  const weeks = `недели ${formatPeriod(month.span)}`
-  const going = month.elapsed < month.days
   const { kcal, counted, total } = month.kcal
 
   const metrics: Metric[] = [
@@ -138,15 +136,15 @@ function monthMetrics(data: DigestData, dishes: ReadonlyMap<string, Dish>, index
       key: 'intake.logged',
       label: 'Дни учёта',
       value: { n: month.logged, unit: 'days' },
-      basis: going
-        ? `Из ${month.elapsed} ${plural(month.elapsed, PASSED_OF)}; ${weeks}`
-        : `Из ${month.days} ${plural(month.days, DAYS_OF)}; ${weeks}`,
+      basis: month.current
+        ? `Из ${month.elapsed} ${plural(month.elapsed, PASSED_OF)}`
+        : `Из ${month.days} ${plural(month.days, DAYS_OF)}`,
     },
     {
       key: 'intake.records',
       label: 'Записей',
       value: { n: month.records, unit: 'count' },
-      basis: going ? `${loggedText(month)} наступивших` : loggedText(month),
+      basis: month.current ? `${loggedText(month)} наступивших` : loggedText(month),
     },
     {
       key: 'kcal.perDay',
@@ -160,7 +158,6 @@ function monthMetrics(data: DigestData, dishes: ReadonlyMap<string, Dish>, index
   ]
 
   for (const line of month.norms) {
-    const text = `${normRuleText(line.norm)} в неделю: ${monthNormText(line)}`
     metrics.push({
       key: `norm.${line.norm.id}`,
       label: `Норма: ${line.norm.name}`,
@@ -168,7 +165,7 @@ function monthMetrics(data: DigestData, dishes: ReadonlyMap<string, Dish>, index
         line.counted === 0
           ? { unknown: UNKNOWN.notEnough, text: `Ни одной недели месяца с ясным исходом: ${monthNormText(line)}` }
           : { n: line.met, unit: 'count' },
-      basis: text,
+      basis: `${normRuleText(line.norm)} в неделю: ${monthNormText(line)}; недели ${formatPeriod(month.span)}`,
     })
   }
   return metrics
