@@ -1,0 +1,251 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { db } from '../app/core.ts'
+import type { Dish, Intake, Meal } from '../app/model.ts'
+import { nowIso, today, type DateStr } from '../shared/core/dates.ts'
+import { sumKcal } from '../modules/food/kcal.ts'
+import {
+  createKcalNorm,
+  kcalBasisText,
+  kcalInput,
+  kcalNormOn,
+  kcalNumberText,
+  kcalProgress,
+  kcalRulesText,
+  kcalStateText,
+  kcalUnknown,
+  readKcalNorm,
+  type KcalInput,
+  type KcalRules,
+} from '../modules/food/kcalNorm.ts'
+import { missedMeals } from '../modules/food/usual.ts'
+import { skippedKeys } from '../modules/food/skips.ts'
+import { useSharedSettings, type Food } from '../modules/food/useFood.ts'
+import { Fold } from '../shared/ui/Fold.tsx'
+import { useOnce } from '../shared/ui/once.ts'
+import { useToday } from '../shared/ui/useToday.ts'
+
+type Records = Food['data']['meals']
+
+/**
+ * Норма калорий на день (Р-78): блок «Калории» на «Сегодня», форма и раздел
+ * «Настроек». Число ставит человек: приложение его не предлагает, советов
+ * не даёт, а исход говорит словами и числом, без цвета (Р-23).
+ */
+
+/**
+ * Блок «Калории» над приёмами — у дня, на который норма есть. Число — у
+ * заголовка, видно и у свёрнутого; под ним — сколько осталось или исход,
+ * полоска хода и основание (Р-01). Чего приложение не знает — названо, и эти
+ * блюда ведут на «Блюда».
+ */
+export function KcalBlock({
+  day,
+  today,
+  rules,
+  records,
+  data,
+  dishes,
+  mains,
+}: {
+  day: DateStr
+  today: DateStr
+  /** Норма, действующая в этот день. */
+  rules: KcalRules
+  /** Живые записи дня. */
+  records: Intake[]
+  data: Food['data']
+  dishes: ReadonlyMap<string, Dish>
+  mains: readonly Meal[]
+}) {
+  const past = day < today
+  const sum = sumKcal(records, dishes)
+  const missed = past ? missedMeals(records, day, mains, skippedKeys(data.skips, data.intake)) : []
+  const state = kcalStateText(rules, { sum, missed, past })
+  const basis = kcalBasisText(sum)
+  const unknown = kcalUnknown(records, dishes)
+
+  return (
+    <Fold id="today:kcal" title="Калории" summary={<b className="kcal__number">{kcalNumberText(rules, sum, past)}</b>}>
+      <div className="kcal">
+        {state && <p className="kcal__state">{state}</p>}
+        {sum.counted > 0 && (
+          // Ход словами уже сказан строкой выше: полоска — для глаз.
+          <div className="kcal__bar" aria-hidden="true">
+            <div className="kcal__fill" style={{ width: `${kcalProgress(rules, sum) * 100}%` }} />
+          </div>
+        )}
+        {basis && <p className="kcal__basis muted">{basis}</p>}
+        {(unknown.dishes.length > 0 || unknown.lost > 0) && (
+          <div className="kcal__unknown">
+            <span className="muted">Калории не известны:</span>
+            {unknown.dishes.map((dish) => (
+              <Link
+                key={dish.id}
+                className="kcal__dish"
+                to={{ pathname: '/dishes', search: `?q=${encodeURIComponent(dish.name)}` }}
+              >
+                {dish.name}
+              </Link>
+            ))}
+            {unknown.lost > 0 && <span className="muted">удалённое блюдо</span>}
+          </div>
+        )}
+        <KcalNormEditor records={data.meals} />
+      </div>
+    </Fold>
+  )
+}
+
+/**
+ * Кнопка и форма нормы на своём месте: в блоке, в «Итоге дня» и в «Настройках».
+ * `offer` — только предложить: норма уже есть — кнопки нет, она в блоке.
+ */
+export function KcalNormEditor({ records, offer = false }: { records: Records; offer?: boolean }) {
+  const now = useToday()
+  const [open, setOpen] = useState(false)
+  /** Что записано: норма действует с сегодняшнего дня, и на прошлом дне иначе не видно ничего. */
+  const [saved, setSaved] = useState('')
+  const current = kcalNormOn(records, now)
+
+  if (open) {
+    return (
+      <KcalNormForm
+        current={current}
+        onCancel={() => setOpen(false)}
+        onDone={(rules) => {
+          const text = kcalRulesText(rules)
+          setSaved(text ? `С сегодняшнего дня — ${text}.` : 'С сегодняшнего дня нормы нет.')
+          setOpen(false)
+        }}
+      />
+    )
+  }
+
+  return (
+    <>
+      {saved && <p className="kcal__saved muted">{saved}</p>}
+      {!(offer && current) && (
+        <button
+          type="button"
+          className="link-btn meal__save"
+          onClick={() => {
+            setSaved('')
+            setOpen(true)
+          }}
+        >
+          {current ? 'Поменять норму калорий' : 'Поставить норму калорий'}
+        </button>
+      )}
+    </>
+  )
+}
+
+/** Одно число или оба. «Снять» — у действующей: прошлые дни остаются при своей норме. */
+function KcalNormForm({
+  current,
+  onDone,
+  onCancel,
+}: {
+  current: KcalRules | null
+  onDone: (rules: KcalRules) => void
+  onCancel: () => void
+}) {
+  const [input, setInput] = useState<KcalInput>(() => kcalInput(current))
+  const [problem, setProblem] = useState('')
+  const { busy, once } = useOnce()
+
+  async function write(rules: KcalRules) {
+    try {
+      // День — в миг записи: форму могли открыть до полуночи.
+      await db.put('meals', createKcalNorm(rules, today(), nowIso()))
+    } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : 'Неизвестная ошибка')
+      return
+    }
+    onDone(rules)
+  }
+
+  async function submit() {
+    const read = readKcalNorm(input)
+    if ('problem' in read) setProblem(read.problem)
+    else await write(read.rules)
+  }
+
+  return (
+    <form
+      className="form kcal__form"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault()
+        void once(submit)
+      }}
+    >
+      <p className="muted">Одно число или оба, в ккал на день. Действует с сегодняшнего дня; прошлые дни — при своей норме.</p>
+      <label className="field">
+        <span>Не меньше, ккал</span>
+        <input
+          name="kcal-min"
+          inputMode="numeric"
+          autoComplete="off"
+          value={input.min}
+          onChange={(event) => setInput({ ...input, min: event.target.value })}
+        />
+      </label>
+      <label className="field">
+        <span>Не больше, ккал</span>
+        <input
+          name="kcal-max"
+          inputMode="numeric"
+          autoComplete="off"
+          value={input.max}
+          onChange={(event) => setInput({ ...input, max: event.target.value })}
+        />
+      </label>
+      {problem && <p className="error">{problem}</p>}
+      <div className="form__actions">
+        <button type="button" className="btn" onClick={onCancel}>
+          Отмена
+        </button>
+        <button type="submit" className="btn btn--primary" disabled={busy}>
+          Сохранить
+        </button>
+      </div>
+      {/* Своей строкой, как «Удалить» у записи: три кнопки в ряд на узкий телефон не входят. */}
+      {current && (
+        <div className="cat__remove">
+          <button type="button" className="btn" disabled={busy} onClick={() => void once(() => write({}))}>
+            Снять норму
+          </button>
+        </div>
+      )}
+    </form>
+  )
+}
+
+/** Раздел «Настроек» рядом с «Основными приёмами». */
+export function KcalNormSettings() {
+  const { records, error } = useSharedSettings()
+  const now = useToday()
+  const rules = records === null ? null : kcalNormOn(records, now)
+
+  return (
+    <Fold
+      id="settings:kcal"
+      title="Норма калорий"
+      summary={records === null ? undefined : rules ? kcalRulesText(rules) : 'не поставлена'}
+      folded
+    >
+      {records && (
+        <>
+          <p className="muted">
+            Сколько калорий в день — не меньше, не больше или и то и другое. Норма есть — на «Сегодня» над
+            приёмами видно, сколько набрано и выполнена ли она. Число — ваше. Общая для всех устройств.
+          </p>
+          <KcalNormEditor records={records} />
+        </>
+      )}
+      {error && <p className="error">{error}</p>}
+    </Fold>
+  )
+}

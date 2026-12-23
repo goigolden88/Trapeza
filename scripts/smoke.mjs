@@ -1436,7 +1436,101 @@ async function scenario() {
   await tapsScenario()
   await removeScenario()
   await placeScenario()
+  await kcalScenario()
   await demoScenario()
+}
+
+/**
+ * Норма калорий на день (Р-78): поставить в «Настройках», записать блюдо —
+ * остаток меняется, перезагрузить — на месте; вчера нормы нет; снять в блоке.
+ */
+async function kcalScenario() {
+  const summaryOf = (title) =>
+    run(`[...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === ${JSON.stringify(title)})
+      ?.parentElement.querySelector('.fold__summary')?.textContent.replace(/\\s/g, ' ').trim() ?? ''`)
+  const stateOf = () => run(`document.querySelector('.kcal__state')?.textContent.replace(/\\s/g, ' ').trim() ?? ''`)
+  const numberIn = (text, pattern) => Number((pattern.exec(text)?.[1] ?? 'нет').replace(/ /g, ''))
+
+  await go('/')
+  const offered = await run(`[...document.querySelectorAll('.day-sum button')].map((el) => el.textContent.trim())`)
+  const before = await run(`document.querySelector('.kcal') !== null`)
+  await go('/settings')
+  const unset = await summaryOf('Норма калорий')
+  await unfold('Норма калорий')
+  await act(`byText('button', 'Поставить норму калорий')?.click()`)
+  await sleep(300)
+  const empty = await run(`['kcal-min', 'kcal-max'].map((name) => {
+    const field = document.querySelector('[name="' + name + '"]')
+    return field ? field.value + (field.placeholder ?? '') : 'нет поля'
+  }).join('|')`)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(300)
+  const refused = has(await screen(), 'Впишите хотя бы одно число')
+  await act(`set(document.querySelector('[name="kcal-min"]'), '9 000')`)
+  await sleep(200)
+  await act(`byText('button', 'Сохранить')?.click()`)
+  await sleep(800)
+  const set = await summaryOf('Норма калорий')
+  check(
+    'норма калорий: до неё блока нет, в «Итоге дня» — «Поставить»; в «Настройках» поля пустые, без чисел — отказ, своё число сохранилось — Р-78',
+    before === false &&
+      (offered?.length === 0 || offered?.includes('Поставить норму калорий')) &&
+      unset === '· не поставлена' &&
+      empty === '|' &&
+      refused &&
+      set === '· не меньше 9 000 ккал',
+    `${JSON.stringify(offered)}; «${unset}» → «${set}»; поля «${empty}»; отказ ${refused}`,
+  )
+
+  await go('/')
+  const meal = await run(`[...document.querySelectorAll('.meal')].find((el) => el.querySelector('.meal__pick'))?.querySelector('.fold__btn').textContent.trim() ?? ''`)
+  await openMeal(meal || 'Обед')
+  await tapChip('Компот')
+  await sleep(800)
+  const first = await stateOf()
+  const left = numberIn(first, /^ещё ([\d ]+)$/)
+  await tapChip('Компот')
+  await sleep(800)
+  const note = (await status()).replace(/\s/g, ' ')
+  const after = numberIn(await stateOf(), /^ещё ([\d ]+)$/)
+  const number = await summaryOf('Калории')
+  await reload()
+  const kept = await summaryOf('Калории')
+  check(
+    'норма на «Сегодня»: записал блюдо — остаток меньше на его калории, строка после тапа называет число дня, после перезагрузки то же — Р-78',
+    left - after === 80 &&
+      /^· [\d ]+ из 9 000 ккал$/.test(number) &&
+      has(note, number.replace('· ', '')) &&
+      kept === number,
+    `ещё ${left} → ещё ${after}; «${number}»; «${note}»; после перезагрузки «${kept}»`,
+  )
+
+  await go(`/?day=${await daysAgo(1)}`)
+  check('вчерашний день — без нормы: она действует с сегодняшнего — Р-78', (await run(`document.querySelector('.kcal') === null`)) === true)
+
+  await go('/')
+  await act(`byText('button', 'Поменять норму калорий')?.click()`)
+  await sleep(400)
+  const prefilled = await run(`document.querySelector('[name="kcal-min"]')?.value ?? ''`)
+  const formFit = await atWidths([320, 360], fitOf('.kcal, .kcal > *, .kcal button, .kcal input'))
+  await act(`byText('button', 'Отмена')?.click()`)
+  await sleep(300)
+  const blockFit = await atWidths([320, 360], fitOf('.kcal, .kcal > *, .kcal a, .kcal button'))
+  check(
+    'блок «Калории» и его форма на 320 и 360: всё на месте, касания от 44, вбок не листается — Р-78',
+    prefilled === '9000' && [...formFit, ...blockFit].every(({ seen }) => fits(seen)),
+    `в поле «${prefilled}»; ${JSON.stringify([...formFit, ...blockFit])}`,
+  )
+
+  await act(`byText('button', 'Поменять норму калорий')?.click()`)
+  await sleep(300)
+  await act(`byText('button', 'Снять норму')?.click()`)
+  await sleep(800)
+  check(
+    '«Снять норму» — блока на «Сегодня» больше нет — Р-78',
+    (await run(`document.querySelector('.kcal') === null`)) === true,
+    await summaryOf('Калории'),
+  )
 }
 
 /** День `ago` дней назад по часам страницы — как `today()` в приложении. */
@@ -1483,8 +1577,19 @@ async function demoScenario() {
   await waitFor(TODAY_READY, 'приёмы на «Сегодня» в демо')
   const today = await screen()
   const todayBreakfast = await mealSummary('Завтрак')
+  // Норма калорий (Р-78): вчера был чай без калорий — «не ясно», неделю назад известно всё.
+  const kcalState = () => run(`document.querySelector('.kcal__state')?.textContent.replace(/\\s/g, ' ').trim() ?? ''`)
+  const kcalSeen = [await kcalState()]
+  await go(`/?day=${await daysAgo(7)}`)
+  kcalSeen.push(await kcalState())
   const yesterday = await daysAgo(1)
   await go(`/?day=${yesterday}`)
+  kcalSeen.push(await kcalState())
+  check(
+    'демо: норма калорий — сегодня «ещё …», среди прошлых дней «✓» и «не ясно» — Р-78',
+    kcalSeen[0].startsWith('ещё ') && kcalSeen[1] === '✓' && kcalSeen[2] === 'не ясно: у 1 записи калории не известны',
+    JSON.stringify(kcalSeen),
+  )
   const yesterdayMeals = [await mealSummary('Завтрак'), await mealSummary('Обед'), await mealSummary('Ужин')]
   check(
     'демо: полоса «Демо: данные выдуманные · Выйти», на «Сегодня» — завтрак, вчера — все приёмы',

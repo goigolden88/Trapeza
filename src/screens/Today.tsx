@@ -7,7 +7,8 @@ import type { Category, Dish, Intake, Meal, Norm, Skip, Template } from '../app/
 import { activeDishes, createDishFromSearch } from '../modules/food/catalog.ts'
 import { clearMeal, dayMeals, viewedDay } from '../modules/food/day.ts'
 import { amountText, intakeInput, readIntake, removeQuestion, stepPortions, type IntakeInput } from '../modules/food/forms.ts'
-import { kcalText } from '../modules/food/kcal.ts'
+import { kcalText, sumKcal } from '../modules/food/kcal.ts'
+import { kcalNormOn, kcalNumberText, type KcalRules } from '../modules/food/kcalNorm.ts'
 import { FORMS, formatNumber, MEAL_NAMES, MEALS, normCheckText, portions, touchText } from '../modules/food/labels.ts'
 import { currentMeal, DEFAULT_MEAL_HOURS, MEAL_HOURS_KEY, readMealHours, startedMeals, type MealHours } from '../modules/food/meals.ts'
 import { normName, sameName } from '../modules/food/names.ts'
@@ -55,6 +56,7 @@ import { useFirstRun } from '../shared/screens/useFirstRun.ts'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { config } from '../app/config.ts'
 import { CHANGES } from '../changes.ts'
+import { KcalBlock, KcalNormEditor } from './KcalNorm.tsx'
 import { Welcome } from './Welcome.tsx'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
 
@@ -224,6 +226,8 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
   const dayRecords = Object.values(meals).flat()
   const live = activeDishes(data.dishes)
   const mains = readMainMeals(data.meals)
+  // Норма калорий — та, что действует в показанный день (Р-78).
+  const kcalNorm = kcalNormOn(data.meals, day)
   // Места — по всей истории, а не по дню: подсказки под полем «Где» (Р-70).
   const places = placesOf(data.intake)
   // «Не было» — у основного приёма, на сегодня — у начавшегося (Р-59).
@@ -254,6 +258,9 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
       {current !== null && (
         <Usual today={today} current={current} mains={mains} data={data} dishes={dishes} save={save} onNote={setNote} />
       )}
+      {kcalNorm && (
+        <KcalBlock day={day} today={today} rules={kcalNorm} records={dayRecords} data={data} dishes={dishes} mains={mains} />
+      )}
       <DayTemplates
         day={day}
         records={dayRecords}
@@ -280,6 +287,7 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
           templates={data.templates}
           intake={data.intake}
           norms={data.norms}
+          kcalNorm={kcalNorm}
           skips={data.skips}
           places={places}
           skippable={mains.includes(meal) && started.includes(meal)}
@@ -311,6 +319,7 @@ function MealBlock({
   templates,
   intake,
   norms,
+  kcalNorm,
   skips,
   places,
   skippable,
@@ -331,6 +340,8 @@ function MealBlock({
   templates: Template[]
   intake: Intake[]
   norms: Norm[]
+  /** Норма калорий этого дня — для строки после тапа (Р-78). */
+  kcalNorm: KcalRules | null
   skips: Skip[]
   /** Места всей истории — в строке записи и подсказками в правке (Р-70). */
   places: readonly Place[]
@@ -408,6 +419,7 @@ function MealBlock({
           intake={intake}
           dishes={dishes}
           norms={norms}
+          kcalNorm={kcalNorm}
           save={save}
           onNote={onNote}
         />
@@ -1112,6 +1124,7 @@ function DishPicker({
   intake,
   dishes,
   norms,
+  kcalNorm,
   save,
   onNote,
 }: {
@@ -1125,6 +1138,7 @@ function DishPicker({
   intake: Intake[]
   dishes: ReadonlyMap<string, Dish>
   norms: Norm[]
+  kcalNorm: KcalRules | null
   save: Save
   onNote: (text: string) => void
 }) {
@@ -1165,7 +1179,10 @@ function DishPicker({
       // быстрых тапах отстаёт и прошлого тапа ещё не знает.
       const known = [...intake.filter((record) => record.date !== day), ...before]
       const touches = touchedNorms(norms, known, dishes, result.record, today).map(touchText)
-      onNote([`${MEAL_NAMES[meal]}: ${dish.name}${amount ? ` — ${amount}` : ''}`, ...touches].join(' · '))
+      // Калории дня — уже с этой записью: прибавленная порция заменяет прежнюю.
+      const after = [...before.filter((record) => record.id !== result.record.id), result.record]
+      const kcal = kcalNorm ? [kcalNumberText(kcalNorm, sumKcal(after, dishes), day < today)] : []
+      onNote([`${MEAL_NAMES[meal]}: ${dish.name}${amount ? ` — ${amount}` : ''}`, ...kcal, ...touches].join(' · '))
     })
   }
 
@@ -1293,6 +1310,8 @@ function DaySummaryBlock({ records, dishes, data }: { records: Intake[]; dishes:
           {portions(summary.portions)} в {summary.records} {plural(summary.records, ['записи', 'записях', 'записях'])}
         </p>
         {kcal && <p className="muted">{kcal}</p>}
+        {/* Нормы калорий ещё нет — поставить её здесь; есть — кнопка в блоке «Калории» (Р-78). */}
+        <KcalNormEditor records={data.meals} offer />
         <table className="stats">
           <tbody>
             {summary.groups.flatMap((group) => {

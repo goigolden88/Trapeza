@@ -13,7 +13,7 @@
  */
 
 import { daysBetween, inPeriod, weekStart, type DateStr, type Period } from '../../shared/core/dates.ts'
-import type { Intake, MainMeals, Meal, Skip } from '../../app/model.ts'
+import type { Intake, KcalNorm, MainMeals, Meal, Skip } from '../../app/model.ts'
 import { MEAL_NAMES, WEEKDAYS_SHORT } from './labels.ts'
 
 /** Приёмы, о которых спрашивают и напоминают: перекус без часов — никогда (Р-29). */
@@ -29,8 +29,9 @@ export const MAIN_MEALS_ID = 'meals:main'
  * удалена или в ней ни одного из трёх — все три: испорченная настройка
  * не должна молча выключить вопросы и напоминания.
  */
-export function readMainMeals(records: readonly MainMeals[]): Meal[] {
-  const record = records.find((each) => each.id === MAIN_MEALS_ID && !each.deleted)
+export function readMainMeals(records: readonly (MainMeals | KcalNorm)[]): Meal[] {
+  // Рядом лежит норма калорий (Р-78): различаются по id.
+  const record = records.find((each): each is MainMeals => each.id === MAIN_MEALS_ID && !each.deleted)
   const stored = Array.isArray(record?.meals) ? record.meals : []
   const meals = MAIN_MEALS.filter((meal) => stored.includes(meal))
   return meals.length > 0 ? meals : [...MAIN_MEALS]
@@ -40,7 +41,12 @@ export function readMainMeals(records: readonly MainMeals[]): Meal[] {
  * Запись настройки с включённым или снятым приёмом. Null — снимается
  * последний: хотя бы один основной приём остаётся (Р-59).
  */
-export function withMainMeal(records: readonly MainMeals[], meal: Meal, on: boolean, at: string): MainMeals | null {
+export function withMainMeal(
+  records: readonly (MainMeals | KcalNorm)[],
+  meal: Meal,
+  on: boolean,
+  at: string,
+): MainMeals | null {
   if (!MAIN_MEALS.includes(meal)) return null
   const current = readMainMeals(records)
   const meals = MAIN_MEALS.filter((each) => (each === meal ? on : current.includes(each)))

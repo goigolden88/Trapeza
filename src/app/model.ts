@@ -156,6 +156,20 @@ export type MainMeals = Base & {
   meals: Meal[]
 }
 
+/**
+ * Норма калорий на день (Р-78): действует с дня `since` до следующей такой
+ * записи; без чисел — с этого дня нормы нет. Лежит рядом с `meals:main`:
+ * настройка на все устройства, и записей единицы. id — `kcal:<since>`
+ */
+export type KcalNorm = Base & {
+  /** YYYY-MM-DD, день, когда норму поставили, поправили или сняли */
+  since: string
+  /** ккал в день — не меньше; целое больше нуля */
+  min?: number
+  /** ккал в день — не больше; целое, не меньше `min` */
+  max?: number
+}
+
 /** Вид записи. Одно значение — ровно то, что описано выше. */
 export type RecordKind = 'intake'
 
@@ -181,7 +195,8 @@ export type StoreRecord = {
   templates: Template
   norms: Norm
   intake: Intake
-  meals: MainMeals
+  /** настройки на все устройства: основные приёмы и норма калорий — различаются по id */
+  meals: MainMeals | KcalNorm
   skips: Skip
 }
 

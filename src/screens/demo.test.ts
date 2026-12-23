@@ -12,11 +12,14 @@ import {
 import { checkDemo } from '../shared/core/demo.ts'
 import { config } from '../app/config.ts'
 import { planSize, reconcilePlan } from '../modules/food/catalog.ts'
+import { sumKcal } from '../modules/food/kcal.ts'
+import { kcalNormOn, kcalOutcome } from '../modules/food/kcalNorm.ts'
 import { nameId } from '../modules/food/names.ts'
 import { checkWeek, indexDays, NORM_MIN_WEEKS, normHistory } from '../modules/food/norms.ts'
 import { placeDishes, placesOf, placeVerdict, SKIP, TAKE } from '../modules/food/places.ts'
 import { SHOPPING_MIN_DAYS, shoppingList } from '../modules/food/shopping.ts'
-import { activeSkips, liftedSkips, MAIN_MEALS } from '../modules/food/skips.ts'
+import { activeSkips, liftedSkips, MAIN_MEALS, skippedKeys } from '../modules/food/skips.ts'
+import { missedMeals } from '../modules/food/usual.ts'
 import { DEMO_DAYS, demo } from './demo.ts'
 
 /**
@@ -82,6 +85,26 @@ describe.each(DAYS)('демо от %s', (day) => {
     const check = checkWeek(sweet, index, addDays(day, -7), day)
     expect(check.week).toEqual(weekPeriod(addDays(day, -7)))
     expect(check.verdict).toBe('failed')
+  })
+
+  it('норма калорий есть с первого дня; среди прошлых дней — «✓» и «не ясно» — Р-78', () => {
+    const dishes = new Map(data.dishes.map((each) => [each.id, each]))
+    const skipped = skippedKeys(data.skips, data.intake)
+    const outcomes = Array.from({ length: DEMO_DAYS }, (_, ago) => {
+      const date = addDays(day, -ago)
+      const rules = kcalNormOn(data.meals, date)
+      if (!rules) return 'нет нормы'
+      const records = data.intake.filter((each) => each.date === date)
+      return kcalOutcome(rules, {
+        sum: sumKcal(records, dishes),
+        missed: missedMeals(records, date, MAIN_MEALS, skipped),
+        past: ago > 0,
+      })
+    })
+    expect(outcomes[0]).toBe('open')
+    // Последняя неделя: оба вида видны, не листая далеко.
+    expect(outcomes.slice(1, 9)).toEqual(expect.arrayContaining(['met', 'open']))
+    expect(outcomes).not.toContain('нет нормы')
   })
 
   it('у каждой нормы есть история, и в ней недели разные', () => {

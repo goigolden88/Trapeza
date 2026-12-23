@@ -1,7 +1,7 @@
 /**
  * Демо-данные «Трапезы» (Я-44, Я-45 «FamilyCore»): выдуманные записи каждого
  * хранилища от дня входа в демо — справочник, шаблон приёма, нормы недели,
- * основные приёмы, пять недель еды и пара отметок «Не было». Видно день,
+ * основные приёмы, норма калорий, пять недель еды и пара отметок «Не было». Видно день,
  * неделю, месяц и историю норм: «Сладкое» в прошлой неделе не уложилось.
  *
  * Ядро кладёт записи в базу `trapeza-demo` при её создании и не синхронизирует
@@ -20,6 +20,7 @@ import type {
   Category,
   Dish,
   Intake,
+  KcalNorm,
   MainMeals,
   Meal,
   Norm,
@@ -28,6 +29,7 @@ import type {
   SyncedStore,
   Template,
 } from '../app/model.ts'
+import { createKcalNorm, type KcalRules } from '../modules/food/kcalNorm.ts'
 import { nameId } from '../modules/food/names.ts'
 import { MAIN_MEALS, MAIN_MEALS_ID } from '../modules/food/skips.ts'
 
@@ -293,6 +295,12 @@ const SKIPS: readonly [ago: number, meal: Meal, reason?: string][] = [
   [9, 'dinner'],
 ]
 
+/**
+ * Норма калорий (Р-78) под выдуманное меню: среди прошлых дней есть и «✓», и
+ * «не набралось», и «больше», а дни с чаем — калорий у него нет — «не ясно».
+ */
+const KCAL_RULES: KcalRules = { min: 1300, max: 1500 }
+
 /** Часы приёмов — для `updatedAt` записи, когда время не названо. */
 const MEAL_TIME: Record<Meal, string> = { breakfast: '08:30', lunch: '13:15', dinner: '19:00', snack: '16:30' }
 
@@ -343,7 +351,10 @@ export function demo(day: DateStr): DemoData {
     norm('Рыба', ['Рыба'], { minDays: 1 }, 3),
   ]
 
-  const meals: MainMeals[] = [{ id: MAIN_MEALS_ID, updatedAt: catalogAt, meals: [...MAIN_MEALS] }]
+  const meals: (MainMeals | KcalNorm)[] = [
+    { id: MAIN_MEALS_ID, updatedAt: catalogAt, meals: [...MAIN_MEALS] },
+    createKcalNorm(KCAL_RULES, addDays(day, -CATALOG_AGO), catalogAt),
+  ]
 
   const intake: Intake[] = []
   for (let ago = DEMO_DAYS - 1; ago >= 0; ago--) {

@@ -3,9 +3,10 @@ import { CHANGES } from '../changes.ts'
 import { db } from '../app/core.ts'
 import { days, nowIso, today } from '../shared/core/dates.ts'
 import { SCHEMA_VERSION, SYNCED_STORES } from '../app/model.ts'
-import type { MainMeals, Meal, RecordKind, SyncedStore } from '../app/model.ts'
+import type { Meal, RecordKind, SyncedStore } from '../app/model.ts'
 import { MEAL_NAMES } from '../modules/food/labels.ts'
 import { MAIN_MEALS, mainMealsText, readMainMeals, withMainMeal } from '../modules/food/skips.ts'
+import { useSharedSettings } from '../modules/food/useFood.ts'
 import { config } from '../app/config.ts'
 import { importPrompt, KIND_ORDER, KINDS, markdownExport, planImport } from '../registry.ts'
 import { reminders } from '../notify.ts'
@@ -23,6 +24,7 @@ import { isEmptyBase } from '../shared/screens/firstRun.ts'
 import { ImportRecords } from '../shared/screens/ImportRecords.tsx'
 import { RecentlyDeleted } from '../shared/screens/RecentlyDeleted.tsx'
 import { deletedRows } from '../deleted.ts'
+import { KcalNormSettings } from './KcalNorm.tsx'
 import { exportSpan, monthChoices, monthTitle, yearChoices } from './period.ts'
 import { useRecordDates } from './useRecordDates.ts'
 import { ChangeList } from '../shared/screens/WhatsNew.tsx'
@@ -33,7 +35,7 @@ const LABELS: Record<SyncedStore, string> = {
   templates: 'Шаблоны приёмов',
   norms: 'Нормы недели',
   intake: 'Записи еды',
-  meals: 'Основные приёмы',
+  meals: 'Основные приёмы и норма калорий',
   skips: 'Отметки «Не было»',
 }
 
@@ -56,7 +58,7 @@ function describe(error: unknown): string {
  *
  * Разделы: «Синхронизация» — первой, «Экспорт и импорт» — копия файлом
  * импорт записей и markdown за период (Р-34), «Основные приёмы» (Р-59),
- * «Напоминания» (Р-30, Р-77), «Недавно удалённое» (Я-54 «FamilyCore»),
+ * «Норма калорий» (Р-78), «Напоминания» (Р-30, Р-77), «Недавно удалённое» (Я-54 «FamilyCore»),
  * «Демо-данные» (Я-44 «FamilyCore») и «О приложении».
  * В демо «Синхронизации» нет — её прячет ядро.
  */
@@ -96,6 +98,8 @@ export function Settings() {
 
       <MainMealsSettings />
 
+      <KcalNormSettings />
+
       <ReminderSettings reminders={reminders} about={REMINDER_ABOUT} />
 
       <RecentlyDeleted rows={deletedRows} />
@@ -116,26 +120,8 @@ export function Settings() {
  */
 function MainMealsSettings() {
   // null — запись ещё читается: галочки не мигают умолчанием.
-  const [records, setRecords] = useState<MainMeals[] | null>(null)
+  const { records, error: failed } = useSharedSettings()
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    let alive = true
-    const load = () =>
-      void db
-        .getAll('meals')
-        .then((list) => alive && setRecords(list))
-        .catch((failure) => alive && setError(describe(failure)))
-    load()
-    // Правка с другого устройства приходит синхронизацией — галочки за ней.
-    const off = db.onChange((event) => {
-      if (event.store === 'meals') load()
-    })
-    return () => {
-      alive = false
-      off()
-    }
-  }, [])
 
   const mains = records === null ? null : readMainMeals(records)
 
@@ -179,11 +165,10 @@ function MainMealsSettings() {
           })}
         </>
       )}
-      {error && <p className="error">{error}</p>}
+      {(error || failed) && <p className="error">{error || failed}</p>}
     </Fold>
   )
 }
-
 
 // ─── Напоминания (Р-30, Р-77) — раздел ядра; о чём напоминает — своё ───────
 
