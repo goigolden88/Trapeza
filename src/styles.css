@@ -954,7 +954,7 @@ span.plan-item__text {
   margin-top: 0.75rem;
 }
 
-/* После перерыва (Р-80): спокойная карточка с двумя крупными кнопками. */
+/* После перерыва (Р-80, Р-81): спокойная карточка с крупными кнопками; первая — своей строкой. */
 .quiet > p {
   margin: 0 0 0.75rem;
 }
@@ -968,6 +968,10 @@ span.plan-item__text {
 .quiet__links .btn {
   min-height: 3.25rem;
   font-size: 1rem;
+}
+
+.quiet__links .btn:first-child {
+  grid-column: 1 / -1;
 }
 
 /* Шаблоны дня — над приёмами; сохранение шаблона — формой на месте кнопки (Р-28). */
@@ -1169,6 +1173,109 @@ span.plan-item__text {
 .norms-today td.num {
   white-space: normal;
   padding-left: 12px;
+}
+
+/* ─── Что приготовить (Р-81) ─────────────────────────────────────────────── */
+
+/* Переключатель «Покупок»: высота под палец; ниже — чипы периода, с отступом. */
+.shop-views {
+  margin-bottom: 0.75rem;
+}
+
+.shop-views .chip {
+  min-height: 44px;
+}
+
+/* Строка блюда: название с основанием и кнопка в ряд; не помещаются —
+   кнопка под названием. Рецепт — третьей строкой во всю ширину. */
+.cook__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.cook__open {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1 1 10rem;
+  min-width: 0;
+  min-height: 44px;
+  overflow-wrap: break-word;
+}
+
+.cook__name,
+.cook__facts {
+  max-width: 100%;
+}
+
+.cook__facts {
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.cook__pick {
+  flex: none;
+}
+
+.cook__picked {
+  font-size: 14px;
+}
+
+.cook__read {
+  flex-basis: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0.25rem 0 0.5rem;
+  font-size: 15px;
+}
+
+.cook__read > p,
+.cook__read > ul {
+  margin: 0;
+}
+
+/* Рецепт — текст человека: строки как записаны, ссылки без пробелов не распирают экран. */
+.cook__recipe {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cook__portions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Ширина — под «1,5 порции»: кнопки не прыгают, пока считают. */
+.cook__count {
+  min-width: 5.5rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.cook__drop {
+  min-height: 44px;
+  margin-left: 0.5rem;
+}
+
+.cook__more {
+  margin-top: 0.75rem;
+}
+
+.cook__hidden {
+  margin: 0.75rem 0 0;
+}
+
+.cook__fill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
 }
 
 /* ─── Покупки (Р-67) ─────────────────────────────────────────────────────── */

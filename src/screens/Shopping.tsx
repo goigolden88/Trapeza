@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import { AISLE_NAMES } from '../modules/food/ingredients.ts'
 import {
@@ -23,9 +23,11 @@ import {
   shoppingText,
   type MissingDish,
 } from '../modules/food/shopping.ts'
-import { useFood } from '../modules/food/useFood.ts'
+import { useFood, type Food } from '../modules/food/useFood.ts'
+import type { DateStr } from '../shared/core/dates.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { useToday } from '../shared/ui/useToday.ts'
+import { Cook } from './Cook.tsx'
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : 'Неизвестная ошибка'
@@ -46,18 +48,71 @@ function DishLinks({ dishes }: { dishes: readonly MissingDish[] }) {
   )
 }
 
+/** Вид «Покупок» (Р-81): `?v=` в адресе; без параметра — список покупок. */
+type View = 'shopping' | 'cook'
+
+const VIEWS: readonly { view: View; label: string }[] = [
+  { view: 'shopping', label: 'Покупки' },
+  { view: 'cook', label: 'Что приготовить' },
+]
+
+/** Переключатель «Покупки · Что приготовить» — тем же видом, что у «Блюд» (Р-64, Р-81). */
+function ViewToggle({ view, onChange }: { view: View; onChange: (view: View) => void }) {
+  return (
+    <div className="chips shop-views" role="group" aria-label="Покупки или что приготовить">
+      {VIEWS.map((each) => (
+        <button
+          key={each.view}
+          type="button"
+          className={each.view === view ? 'chip chip--on' : 'chip'}
+          aria-pressed={each.view === view}
+          onClick={() => onChange(each.view)}
+        >
+          {each.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 /**
- * «Покупки» `#/shopping` (Р-67): что купить на период — из того, что обычно
- * ем, по составу блюд (Р-66). Вход — значок в шапке «Сегодня» (Р-40).
+ * Экран за тележкой `#/shopping` (Р-40): список покупок и «Что приготовить»
+ * (`Cook.tsx`) — переключателем под заголовком. Вид — `?v=` в адресе: «Назад»
+ * и обновление его держат.
+ */
+export function Shopping() {
+  const food = useFood()
+  const today = useToday()
+  const [params, setParams] = useSearchParams()
+  const view: View = params.get('v') === 'cook' ? 'cook' : 'shopping'
+  // Новая запись в истории: «Назад» возвращает на прежний вид.
+  const toggle = <ViewToggle view={view} onChange={(next) => setParams(next === 'shopping' ? {} : { v: next })} />
+
+  if (view === 'shopping') return <ShoppingList food={food} today={today} toggle={toggle} />
+  return (
+    <Cook
+      food={food}
+      today={today}
+      header={
+        <header className="screen-head">
+          <h1>Покупки</h1>
+          {toggle}
+        </header>
+      }
+    />
+  )
+}
+
+/**
+ * Список покупок (Р-67): что купить на период — из того, что обычно
+ * ем, по составу блюд (Р-66).
  *
  * Список считает `modules/food/shopping.ts`; экран только показывает его
  * с основанием (Р-01) и помнит на этом устройстве «всегда дома» и «куплено»
  * — в настройках, они не синхронизируются. Период — чипами, отметки он
  * не снимает: «куплено» — про продукт, а не про число.
  */
-export function Shopping() {
-  const food = useFood()
-  const today = useToday()
+function ShoppingList({ food, today, toggle }: { food: Food; today: DateStr; toggle: ReactNode }) {
   const [days, setDays] = useState(DEFAULT_SHOPPING_DAYS)
   const [home, setHome] = useState<string[] | null>(null)
   const [bought, setBought] = useState<string[] | null>(null)
@@ -87,6 +142,7 @@ export function Shopping() {
   const header = (
     <header className="screen-head">
       <h1>Покупки</h1>
+      {toggle}
       <div className="chips" role="group" aria-label="На сколько дней">
         {SHOPPING_PERIODS.map((each) => (
           <button

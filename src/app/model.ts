@@ -170,6 +170,24 @@ export type KcalNorm = Base & {
   max?: number
 }
 
+/**
+ * Блюдо на эту неделю (Р-81): выбрано на «Что приготовить». Лежит рядом
+ * с `meals:main`: список общий на все устройства, и записей единицы.
+ * id — `cook:<id блюда>`: по разным блюдам устройства не спорят. «Убрать» —
+ * надгробие, выбрали снова — оживает. Ушло ли само — записали в еду или вышел
+ * срок, — считается на экране, в базу не пишется
+ */
+export type CookPick = Base & {
+  dishId: string
+  /** ISO 8601, когда выбрали: еда, записанная в тот же день раньше, не в счёт */
+  since: string
+  /** сколько порций, больше нуля */
+  portions: number
+}
+
+/** Всё, что лежит в `meals`: различаются по id. */
+export type SharedRecord = MainMeals | KcalNorm | CookPick
+
 /** Вид записи. Одно значение — ровно то, что описано выше. */
 export type RecordKind = 'intake'
 
@@ -195,8 +213,8 @@ export type StoreRecord = {
   templates: Template
   norms: Norm
   intake: Intake
-  /** настройки на все устройства: основные приёмы и норма калорий — различаются по id */
-  meals: MainMeals | KcalNorm
+  /** единицы записей на все устройства: основные приёмы, норма калорий, блюда на неделю */
+  meals: SharedRecord
   skips: Skip
 }
 
