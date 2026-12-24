@@ -16,6 +16,7 @@ import { DemoSettings } from '../shared/ui/Demo.tsx'
 import { canShareFiles, deliver, type Via } from '../shared/ui/deliver.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { InstallNote } from '../shared/ui/Install.tsx'
+import { NearbySetting } from '../shared/ui/Nearby.tsx'
 import { ReminderSettings } from '../shared/ui/ReminderSettings.tsx'
 import { ReportBug } from '../shared/ui/Report.tsx'
 import { SyncSettings } from '../shared/ui/SyncSettings.tsx'
@@ -58,9 +59,9 @@ function describe(error: unknown): string {
  *
  * Разделы: «Синхронизация» — первой, «Экспорт и импорт» — копия файлом
  * импорт записей и markdown за период (Р-34), «Основные приёмы» (Р-59),
- * «Норма калорий» (Р-78), «Напоминания» (Р-30, Р-77), «Недавно удалённое» (Я-54 «FamilyCore»),
- * «Демо-данные» (Я-44 «FamilyCore») и «О приложении».
- * В демо «Синхронизации» нет — её прячет ядро.
+ * «Норма калорий» (Р-78), «Напоминания» (Р-30, Р-77), «Рядом» (Р-87), «Недавно
+ * удалённое» (Я-54 «FamilyCore»), «Демо-данные» (Я-44 «FamilyCore») и «О приложении».
+ * В демо «Синхронизации» нет — её прячет ядро; «Рядом» — тоже нет.
  */
 export function Settings() {
   const [state, setState] = useState<State>({ status: 'loading' })
@@ -101,6 +102,17 @@ export function Settings() {
       <KcalNormSettings />
 
       <ReminderSettings reminders={reminders} about={REMINDER_ABOUT} />
+
+      {/* В демо соседей не видно и им ничего не говорится — выключать нечего. */}
+      {!db.demo && (
+        <Fold id="settings:nearby" title="Рядом" folded>
+          <NearbySetting />
+          <p className="muted">
+            Галочка — только для этого устройства. Соседи видят от «Трапезы» один повод — «приёмы без записи»: сколько
+            и за какой день, без блюд и калорий.
+          </p>
+        </Fold>
+      )}
 
       <RecentlyDeleted rows={deletedRows} />
 

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigationType, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import { addDays, formatDate, formatDateLong, formatPeriod, nowIso, plural, weekPeriod, type DateStr } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
@@ -22,6 +22,7 @@ import { FORMS, formatNumber, MEAL_NAMES, MEALS, normCheckText, portions, touchT
 import { currentMeal, DEFAULT_MEAL_HOURS, MEAL_HOURS_KEY, readMealHours, startedMeals, type MealHours } from '../modules/food/meals.ts'
 import { normName, sameName } from '../modules/food/names.ts'
 import { activeNorms, checkWeek, indexDays, touchedNorms } from '../modules/food/norms.ts'
+import { memories } from '../modules/food/memories.ts'
 import { frequentDishes, pickSections, type NewDishOffer } from '../modules/food/picker.ts'
 import { placeHints, placesOf, placeText, type Place } from '../modules/food/places.ts'
 import { ratingText, tapStar } from '../modules/food/rating.ts'
@@ -57,11 +58,13 @@ import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { useOnce } from '../shared/ui/once.ts'
 import { IosNote } from '../shared/ui/Install.tsx'
+import { Nearby } from '../shared/ui/Nearby.tsx'
 import { useNow } from '../shared/ui/useNow.ts'
 import { syncDot } from '../shared/ui/syncDot.ts'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { AskAiLink } from '../shared/screens/AskAi.tsx'
+import { OnThisDay } from '../shared/screens/OnThisDay.tsx'
 import { useFirstRun } from '../shared/screens/useFirstRun.ts'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { config } from '../app/config.ts'
@@ -115,6 +118,17 @@ export function Today() {
   useEffect(() => {
     void db.settings.get(MEAL_HOURS_KEY).then((stored) => setHours(readMealHours(stored)))
   }, [])
+
+  // Показали другой день — экран с начала: «В этот день» — в самом низу, а адрес
+  // тот же экран, и чужой день открылся бы с конца (Р-87). «Назад» возвращает,
+  // где стояли, — это делает браузер.
+  const navigation = useNavigationType()
+  const shownDay = useRef(day)
+  useEffect(() => {
+    if (shownDay.current === day) return
+    shownDay.current = day
+    if (navigation !== 'POP') window.scrollTo(0, 0)
+  }, [day, navigation])
 
   // Сегодняшний — без параметра: ровно тот адрес, что открывает ярлык.
   const show = (next: DateStr) => setParams(next === today ? {} : { day: next })
@@ -319,8 +333,12 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
       {dayRecords.length > 0 && (
         <SaveTemplate kind="day" records={dayRecords} templates={data.templates} dishes={dishes} save={save} onNote={setNote} />
       )}
+      {/* Кто зовёт из соседних приложений (Р-87): после записи еды, а не перед ней. */}
+      {isToday && <Nearby />}
       <NormsBlock day={day} today={today} data={data} dishes={dishes} />
       <DaySummaryBlock records={dayRecords} dishes={dishes} data={data} />
+      {/* Где ели и что понравилось в это же число (Р-87) — вспомнить, а не сделать: последним. */}
+      {isToday && <OnThisDay feedItems={memories} />}
     </>
   )
 }
