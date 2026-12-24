@@ -20,8 +20,9 @@ export type PickSection = { id: string | null; name: string; dishes: Dish[] }
 export const LOOSE_NAME = 'Без категории'
 
 /**
- * «Частые» (Р-26): блюда, бывшие в этом приёме до дня — за окно Р-17,
- * пустое окно — за всю историю, — по частоте, не больше `FREQUENT_MAX`.
+ * «Частые» (Р-26, Р-88): блюда, бывшие в этом приёме до дня, не больше
+ * `FREQUENT_MAX`. Сначала — бывшие за окно Р-17, свободное место — бывшим
+ * раньше: этот порядок уже даёт `byFrequency`.
  */
 export function frequentDishes(
   live: readonly Dish[],
@@ -30,9 +31,9 @@ export function frequentDishes(
   day: DateStr,
   max: number = FREQUENT_MAX,
 ): Dish[] {
-  const { counted } = mealFrequency(intake, meal, day)
+  const { all } = mealFrequency(intake, meal, day)
   return byFrequency(live, intake, meal, day)
-    .filter((dish) => (counted.get(dish.id) ?? 0) > 0)
+    .filter((dish) => all.has(dish.id))
     .slice(0, max)
 }
 
