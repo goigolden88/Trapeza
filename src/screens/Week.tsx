@@ -645,7 +645,7 @@ function KcalBlock({ summary, days }: { summary: WeekSummary; days: JudgedDay[] 
                 <a href={dayHref(each.date)}>
                   <span>
                     <span className="week-kcal__day">{WEEKDAYS_SHORT[index]}</span> {kcalDayText(each)}
-                  </span>
+                  </span>{' '}
                   {basis && <span className="muted">{basis}</span>}
                 </a>
               </li>

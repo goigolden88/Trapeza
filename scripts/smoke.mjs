@@ -1679,7 +1679,9 @@ async function kcalScenario() {
   await unfoldAll()
   check(
     'нормы ни в одном дне недели не было — о ней на «Неделе» ни строки — Р-83',
-    (await run(`document.querySelector('.norm--kcal, .week-kcal') === null && document.querySelector('.fold') !== null`)) === true,
+    (await run(`document.querySelector('.norm--kcal, .week-kcal') === null`)) === true &&
+      has(await screen(), 'Калории справочные'),
+    line(await screen(), 'ккал в день'),
   )
 }
 
