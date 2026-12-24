@@ -5,6 +5,7 @@ import { nowIso, type DateStr } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
 import { reconcilePlan, type CatalogData, type CatalogPlan } from './catalog.ts'
 import { dayMeals, tapDish } from './day.ts'
+import { editDish, editIntake, type DishInput, type Draft, type IntakeInput } from './forms.ts'
 import { tapDishAt } from './places.ts'
 import { rateRecord } from './rating.ts'
 import { liftedSkips } from './skips.ts'
@@ -107,8 +108,15 @@ export function useSharedSettings(): { records: SharedRecord[] | null; error: st
   return { records, error }
 }
 
-/** Очередь тапов — одна на приложение и вне отрисовки: экран о ней не знает. */
+/** Очередь тапов и правок — одна на приложение и вне отрисовки: экран о ней не знает. */
 let taps: Promise<unknown> = Promise.resolve()
+
+/** В очередь тапов. Сбой уходит тому, кто звал, а очередь идёт дальше. */
+function inTurn<T>(action: () => Promise<T>): Promise<T> {
+  const step = taps.then(action)
+  taps = step.catch(() => undefined)
+  return step
+}
 
 /**
  * Тап по блюду — в базу. Тапы идут по очереди, и каждый читает приём из базы,
@@ -127,7 +135,7 @@ export function writeTap(
   dishId: string,
   place?: string,
 ): Promise<{ before: Intake[]; result: ReturnType<typeof tapDish> }> {
-  const step = taps.then(async () => {
+  return inTurn(async () => {
     const before = await db.getByIndex('intake', 'date', { from: date, to: date })
     // Порядок — как на экране, по id: порция прибавляется к первой из двойников (Р-20).
     const records = dayMeals(before, date)[meal]
@@ -136,8 +144,6 @@ export function writeTap(
     if ('record' in result) await db.put('intake', result.record)
     return { before, result }
   })
-  taps = step.catch(() => undefined)
-  return step
 }
 
 /**
@@ -146,12 +152,44 @@ export function writeTap(
  * прежнего. Записи уже нет — ничего.
  */
 export function writeStar(id: string, star: number): Promise<void> {
-  const step = taps.then(async () => {
+  return inTurn(async () => {
     const record = await db.get('intake', id)
     if (record && !record.deleted) await db.put('intake', rateRecord(record, star))
   })
-  taps = step.catch(() => undefined)
-  return step
+}
+
+/**
+ * «Сохранить» в правке записи (Р-86): тронутые поля — поверх записи из базы,
+ * в той же очереди, что тапы. Менять нечего — в базу не пишет. Возвращает
+ * причину отказа; '' — прошло.
+ */
+export function writeIntakeEdit(id: string, draft: Draft<IntakeInput>): Promise<string> {
+  return inTurn(async () => {
+    const record = await db.get('intake', id)
+    if (!record || record.deleted) return 'Этой записи больше нет — её удалили'
+    const others = await db.getByIndex('intake', 'date', { from: record.date, to: record.date })
+    const edit = editIntake(draft, record, others)
+    if ('problem' in edit) return edit.problem
+    if (edit.record !== record) await db.put('intake', edit.record)
+    return ''
+  })
+}
+
+/**
+ * «Сохранить» и «В архив» в карточке блюда (Р-86) — так же: тронутое поверх
+ * блюда из базы. Набрано с ошибкой — не пишется ничего, и в архив тоже.
+ */
+export function writeDishEdit(id: string, draft: Draft<DishInput>, archive = false): Promise<string> {
+  return inTurn(async () => {
+    const dishes = await db.getAll('dishes', { includeDeleted: true })
+    const dish = dishes.find((each) => each.id === id)
+    if (!dish || dish.deleted) return 'Этого блюда больше нет — его удалили или перенесли в другое'
+    const edit = editDish(draft, dish, dishes, await db.getAll('categories'))
+    if ('problem' in edit) return edit.problem
+    if (archive) await db.put('dishes', { ...edit.dish, archived: true })
+    else if (edit.dish !== dish) await db.put('dishes', edit.dish)
+    return ''
+  })
 }
 
 /** Очередь правок «На эту неделю» — по той же причине, что у тапов. */

@@ -1466,7 +1466,183 @@ async function scenario() {
   await placeScenario()
   await kcalScenario()
   await fillScenario()
+  await editScenario()
   await demoScenario()
+}
+
+/**
+ * Форма пишет только изменённое (Р-86): пока она открыта, блюдо меняет ответ
+ * ИИ, а запись — тап по тому же блюду. На своих блюдах и 14 марта, где других
+ * записей нет; «Выпечка прогона» осталась от `removeScenario`.
+ */
+async function editScenario() {
+  const soup = 'Каша прогона'
+  const drink = 'Кисель прогона'
+  const place = 'Выпечка прогона'
+  const field = (dish, name) => `${rowOf(dish)}?.querySelector('[name="dish-${name}"]')`
+  const type = (dish, name, text) => act(`set(${field(dish, name)}, ${JSON.stringify(text)})`)
+  const click = (dish, label) =>
+    act(`[...(${rowOf(dish)}?.querySelectorAll('button') ?? [])].find((el) => el.textContent.trim() === ${JSON.stringify(label)})?.click()`)
+  const openCard = async (dish) => {
+    await act(`${rowOf(dish)}?.querySelector('.cat__name').click()`)
+    await sleep(500)
+  }
+  const rowText = (dish) => run(`${rowOf(dish)}?.querySelector('.cat__name').textContent.trim() ?? ''`)
+  const isOpen = (dish) => run(`${rowOf(dish)}?.querySelector('.cat__body') != null`)
+  const planText = () => run(`document.querySelector('.import__plan')?.innerText ?? ''`)
+  const updatedAt = (dish) => run(`new Promise((done) => {
+    const opening = indexedDB.open('trapeza')
+    opening.onsuccess = () => {
+      const all = opening.result.transaction('dishes').objectStore('dishes').getAll()
+      all.onsuccess = () => {
+        opening.result.close()
+        done(all.result.find((each) => each.name === ${JSON.stringify(dish)})?.updatedAt ?? '')
+      }
+    }
+  })`)
+  const parse = async (dish) => {
+    await act(`set(document.querySelector('[name="fill-answer"]'), ${JSON.stringify(JSON.stringify({ format: 'trapeza-import', version: 1, dishes: [dish] }))})`)
+    await sleep(200)
+    await act(`byText('button', 'Разобрать')?.click()`)
+    await sleep(700)
+  }
+  const load = async () => {
+    await act(`startsWith('button', 'Загрузить')?.click()`)
+    await sleep(1000)
+  }
+
+  await go('/dishes')
+  await unfold('Новое блюдо')
+  for (const name of [soup, drink]) {
+    await act(`set(document.querySelector('[name="dish-name"]'), ${JSON.stringify(name)})`)
+    await sleep(200)
+    await act(`byText('button', 'Добавить')?.click()`)
+    await sleep(700)
+  }
+  await unfold('Без категории')
+  await unfold('Заполнить с ИИ')
+
+  // ─ 1. Карточка открыта, порция вписана, ИИ дописал остальное — и категорию: блюдо переехало.
+  await openCard(soup)
+  await type(soup, 'portionGrams', '300')
+  await sleep(200)
+  await parse({ name: soup, category: place, kcal100: 90, ingredients: [{ product: 'Пшено', amount: 50, unit: 'г' }] })
+  await load()
+  const shown = await run(`({
+    portion: ${field(soup, 'portionGrams')}?.value,
+    kcal: ${field(soup, 'kcal100')}?.value,
+    category: ${field(soup, 'category')}?.selectedOptions[0]?.textContent.trim(),
+  })`)
+  const loaded = has(await screen(), 'Дописано: 1 блюдо')
+  await click(soup, 'Сохранить')
+  await sleep(800)
+  const saved = await rowText(soup)
+  const closed = !(await isOpen(soup))
+  check(
+    'карточка открыта, ИИ дописал калории, состав и категорию: карточка их показывает, вписанная порция цела, «Сохранить» ничего не стёр — Р-86',
+    loaded &&
+      shown?.portion === '300' &&
+      shown.kcal === '90' &&
+      shown.category === place &&
+      saved === `${soup} · порция 300 г · 90 ккал/100 г · состав` &&
+      closed,
+    `${JSON.stringify(shown)}; «${saved}»`,
+  )
+
+  // ─ Ничего не менял — запись в базу не ушла.
+  const before = await updatedAt(soup)
+  await openCard(soup)
+  await click(soup, 'Сохранить')
+  await sleep(800)
+  const after = await updatedAt(soup)
+  check(
+    '«Сохранить» без изменений закрывает карточку, а блюдо не переписывает — Р-86',
+    before !== '' && before === after && !(await isOpen(soup)),
+    `${before} → ${after}`,
+  )
+
+  // ─ 2. Наоборот: ответ разобран, блюдо поправлено в карточке, потом «Загрузить».
+  await parse({ name: drink, portionGrams: 200, kcal100: 500 })
+  const firstPlan = await planText()
+  await openCard(drink)
+  await type(drink, 'kcal100', '40')
+  await type(drink, 'portionGrams', '250')
+  await sleep(200)
+  await click(drink, 'Сохранить')
+  await sleep(1000)
+  const secondPlan = await planText()
+  // Заполнено всё, что было в ответе; порцию стёрли — ответу снова есть что дописать.
+  await openCard(drink)
+  await type(drink, 'portionGrams', '')
+  await sleep(200)
+  await click(drink, 'Сохранить')
+  await sleep(1000)
+  const thirdPlan = await planText()
+  await load()
+  const kept = await rowText(drink)
+  check(
+    'блюдо поправили после «Разобрать»: сводка уже новая, «Загрузить» правку не стирает, «Дописано» на месте — Р-86',
+    has(firstPlan, 'Изменится: 1 блюдо') &&
+      has(secondPlan, 'Добавлять нечего') &&
+      has(thirdPlan, 'Изменится: 1 блюдо') &&
+      kept === `${drink} · порция 200 г · 40 ккал/100 г` &&
+      has(await screen(), 'Дописано: 1 блюдо') &&
+      (await planText()) === '',
+    `«${line(firstPlan, 'Изменится')}» → «${line(secondPlan, 'нечего')}» → «${line(thirdPlan, 'Изменится')}»; «${kept}»`,
+  )
+
+  // ─ 4. «В архив»: с ошибкой — отказ, текст цел; без неё — уходит вместе с рецептом.
+  await openCard(soup)
+  await act(`[...(${rowOf(soup)}?.querySelectorAll('.fold__btn[aria-expanded="false"]') ?? [])].find((el) => el.textContent.trim() === 'Рецепт')?.click()`)
+  await sleep(400)
+  await type(soup, 'recipe', 'Пшено залить молоком')
+  await sleep(200)
+  await type(soup, 'portionGrams', 'много')
+  await sleep(200)
+  await click(soup, 'В архив')
+  await sleep(800)
+  const refused = await run(`({
+    problem: ${rowOf(soup)}?.querySelector('.error')?.textContent.trim(),
+    recipe: ${field(soup, 'recipe')}?.value,
+  })`)
+  await type(soup, 'portionGrams', '300')
+  await sleep(200)
+  await click(soup, 'В архив')
+  await sleep(800)
+  const gone = (await rowText(soup)) === ''
+  await unfold('Архив')
+  await act(`[...document.querySelectorAll('li.cat__head')].find((el) => el.querySelector('.cat__name')?.textContent.trim() === ${JSON.stringify(soup)})
+    ?.querySelector('button')?.click()`)
+  await sleep(800)
+  const restored = await rowText(soup)
+  check(
+    '«В архив» сохраняет дописанный рецепт; набрано с ошибкой — причина под формой, блюдо не в архиве, текст цел — Р-86',
+    refused?.problem === 'Порция — число больше нуля' &&
+      refused.recipe === 'Пшено залить молоком' &&
+      gone &&
+      restored === `${soup} · порция 300 г · 90 ккал/100 г · рецепт · состав`,
+    `${JSON.stringify(refused)}; из списка ${gone ? 'ушло' : 'не ушло'}; после «Вернуть» «${restored}»`,
+  )
+
+  // ─ 3. Правка записи открыта, то же блюдо тапнули ещё раз.
+  await go('/?day=2026-03-14')
+  await openMeal('Обед')
+  await tapChip('Щи')
+  await sleep(800)
+  await editRecord('Щи')
+  await tapChip('Щи')
+  await sleep(800)
+  const portions = await run(`document.querySelector('[name="intake-portions"]')?.value ?? ''`)
+  await rateAndSave(4)
+  const record = await run(`document.querySelector('[aria-label="Поправить: Щи"]')?.textContent.trim() ?? ''`)
+  check(
+    'правка записи открыта, тап прибавил порцию: форма показывает две, звёзды сохранились поверх — Р-86',
+    portions === '2' && record === 'Щи · 2 порции · ★4',
+    `в форме «${portions}»; «${record}»`,
+  )
+  await act(`window.confirm = () => true`)
+  await clickInMeal('Обед', 'Очистить')
+  await sleep(1000)
 }
 
 /**

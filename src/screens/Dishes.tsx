@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import { plural } from '../shared/core/dates.ts'
@@ -22,14 +22,16 @@ import {
   sortCategories,
 } from '../modules/food/catalog.ts'
 import {
-  applyDish,
+  dishDraft,
   dishFacts,
   dishInput,
   emptyIngredient,
   ingredientsSummary,
   nameProblemText,
   readDish,
+  withDraft,
   type DishInput,
+  type Draft,
   type IngredientInput,
 } from '../modules/food/forms.ts'
 import {
@@ -56,12 +58,26 @@ import {
   templateText,
   type TemplateKind,
 } from '../modules/food/templates.ts'
-import { useFood, writePlan, type Food } from '../modules/food/useFood.ts'
+import { useFood, writeDishEdit, writePlan, type Food } from '../modules/food/useFood.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { Cafe } from './Cafe.tsx'
 import { FillDishes } from './FillDishes.tsx'
+import { useForms, type Forms } from './useForms.ts'
 
 type Data = Food['data']
+
+/** Открытая карточка блюда: что набрано и в какой категории её видели — '' без категории. */
+type Card = { draft: Draft<DishInput>; place: string }
+
+const placeOfDish = (dish: Dish) => dish.categoryId ?? ''
+
+/** Открытое блюдо ушло в другую категорию — её блок раскрывается, иначе карточка пропала бы с глаз. */
+function hasArrived(cards: Forms<Card>, dishes: readonly Dish[]): boolean {
+  return dishes.some((dish) => {
+    const card = cards.get(dish.id)
+    return card !== undefined && card.place !== placeOfDish(dish)
+  })
+}
 
 /** Сохранение с ошибкой на экране. true — прошло. */
 type Save = (action: () => Promise<unknown>) => Promise<boolean>
@@ -127,6 +143,7 @@ export function Dishes() {
   const [error, setError] = useState('')
   // `?q=` — поиск с порога: «Покупки» ведут к блюду без состава одним тапом (Р-67).
   const [query, setQuery] = useState(() => params.get('q') ?? '')
+  const cards = useForms<Card>()
   const { data } = food
 
   const save: Save = async (action) => {
@@ -205,7 +222,7 @@ export function Dishes() {
               </p>
             </section>
           ) : normName(query) ? (
-            <Found dishes={dishes} data={data} query={query} save={save} />
+            <Found dishes={dishes} data={data} query={query} cards={cards} save={save} />
           ) : (
             <>
               {dishGroups(data.categories, dishes).map((group) => (
@@ -218,15 +235,16 @@ export function Dishes() {
                       title={category.archived ? `${category.name} (в архиве)` : category.name}
                       summary={own.length}
                       folded
+                      reveal={hasArrived(cards, own)}
                     >
-                      <DishList dishes={own} data={data} save={save} />
+                      <DishList dishes={own} data={data} cards={cards} save={save} />
                     </Fold>
                   ))}
                 </section>
               ))}
               {loose.length > 0 && (
-                <Fold id="dishes:loose" title="Без категории" summary={loose.length} folded>
-                  <DishList dishes={loose} data={data} save={save} />
+                <Fold id="dishes:loose" title="Без категории" summary={loose.length} folded reveal={hasArrived(cards, loose)}>
+                  <DishList dishes={loose} data={data} cards={cards} save={save} />
                 </Fold>
               )}
             </>
@@ -241,7 +259,19 @@ export function Dishes() {
 }
 
 /** Найденное поиском: без учёта регистра, «ё» и лишних пробелов — как у названий (Р-12). */
-function Found({ dishes, data, query, save }: { dishes: Dish[]; data: Data; query: string; save: Save }) {
+function Found({
+  dishes,
+  data,
+  query,
+  cards,
+  save,
+}: {
+  dishes: Dish[]
+  data: Data
+  query: string
+  cards: Forms<Card>
+  save: Save
+}) {
   const key = normName(query)
   const found = dishes.filter((dish) => normName(dish.name).includes(key))
   return (
@@ -249,7 +279,7 @@ function Found({ dishes, data, query, save }: { dishes: Dish[]; data: Data; quer
       <p className="muted">
         Найдено {found.length} из {count(dishes.length, FORMS.dishOf)}
       </p>
-      <DishList dishes={found} data={data} save={save} />
+      <DishList dishes={found} data={data} cards={cards} save={save} />
     </section>
   )
 }
@@ -542,8 +572,8 @@ function RecipeField({
   )
 }
 
-function DishList({ dishes, data, save }: { dishes: Dish[]; data: Data; save: Save }) {
-  const [open, setOpen] = useState<string | null>(null)
+function DishList({ dishes, data, cards, save }: { dishes: Dish[]; data: Data; cards: Forms<Card>; save: Save }) {
+  const ids = dishes.map((dish) => dish.id)
   const ratings = dishRatings(data.intake, data.dishes)
   return (
     <ul className="plain">
@@ -553,9 +583,9 @@ function DishList({ dishes, data, save }: { dishes: Dish[]; data: Data; save: Sa
           dish={dish}
           data={data}
           rating={ratings.get(dish.id)}
+          cards={cards}
           save={save}
-          open={open === dish.id}
-          onToggle={() => setOpen(open === dish.id ? null : dish.id)}
+          onOpen={() => cards.open(dish.id, { draft: {}, place: placeOfDish(dish) }, ids)}
         />
       ))}
     </ul>
@@ -566,23 +596,35 @@ function DishRow({
   dish,
   data,
   rating,
+  cards,
   save,
-  open,
-  onToggle,
+  onOpen,
 }: {
   dish: Dish
   data: Data
   /** средняя оценка блюда; нет оценок — нет (Р-65) */
   rating: DishRating | undefined
+  cards: Forms<Card>
   save: Save
-  open: boolean
-  onToggle: () => void
+  onOpen: () => void
 }) {
   const facts = dishFacts(dish)
+  const card = cards.get(dish.id)
+  const { id } = dish
+  const place = placeOfDish(dish)
+  const close = () => cards.close(id)
+
+  // Карточка на виду — категория снова сворачивается тапом, как обычно.
+  const arrived = card !== undefined && card.place !== place
+  const { change } = cards
+  useEffect(() => {
+    if (arrived) change(id, (was) => ({ ...was, place }))
+  }, [arrived, change, id, place])
+
   return (
     <li className="cat">
       <div className="cat__head">
-        <button type="button" className="plain-btn cat__name" aria-expanded={open} onClick={onToggle}>
+        <button type="button" className="plain-btn cat__name" aria-expanded={card !== undefined} onClick={card ? close : onOpen}>
           {dish.name}
           {facts ? <span className="muted"> · {facts}</span> : <span className="muted"> · ккал не известны</span>}
           {/* Рецепт виден по списку, а не только внутри формы (Р-39). */}
@@ -592,35 +634,52 @@ function DishRow({
           {rating && <span className="muted"> · {dishRatingShort(rating)}</span>}
         </button>
       </div>
-      {open && <DishEditor dish={dish} data={data} rating={rating} save={save} onDone={onToggle} />}
+      {card && (
+        <DishEditor
+          dish={dish}
+          draft={card.draft}
+          onDraft={(draft) => change(id, (was) => ({ ...was, draft }))}
+          data={data}
+          rating={rating}
+          save={save}
+          onDone={close}
+        />
+      )}
     </li>
   )
 }
 
+/**
+ * Карточка блюда. Нетронутые поля — из блюда, какое оно сейчас: ответ ИИ или
+ * правка с другого устройства видны сразу и сохранением не стираются (Р-86).
+ */
 function DishEditor({
   dish,
+  draft,
+  onDraft,
   data,
   rating,
   save,
   onDone,
 }: {
   dish: Dish
+  draft: Draft<DishInput>
+  onDraft: (draft: Draft<DishInput>) => void
   data: Data
   rating: DishRating | undefined
   save: Save
   onDone: () => void
 }) {
-  const [input, setInput] = useState<DishInput>(() => dishInput(dish))
   const [problem, setProblem] = useState('')
+  const input = withDraft(dishInput(dish), draft)
 
-  async function submit() {
-    const read = readDish(input, data.dishes, data.categories, dish.id)
-    if ('problem' in read) {
-      setProblem(read.problem)
-      return
-    }
-    setProblem('')
-    if (await save(() => db.put('dishes', applyDish(dish, read.changes)))) onDone()
+  async function submit(archive: boolean) {
+    let refused = ''
+    const done = await save(async () => {
+      refused = await writeDishEdit(dish.id, draft, archive)
+    })
+    setProblem(refused)
+    if (done && !refused) onDone()
   }
 
   return (
@@ -632,13 +691,19 @@ function DishEditor({
         noValidate
         onSubmit={(event) => {
           event.preventDefault()
-          void submit()
+          void submit(false)
         }}
       >
-        <DishFields input={input} categories={data.categories} onChange={setInput} where="edit" />
+        <DishFields
+          input={input}
+          categories={data.categories}
+          onChange={(next) => onDraft(dishDraft(dish, next))}
+          where="edit"
+        />
         {problem && <p className="error">{problem}</p>}
         <div className="form__actions">
-          <button type="button" className="btn" onClick={() => void save(() => db.put('dishes', { ...dish, archived: true }))}>
+          {/* Набранное в архив уходит вместе с блюдом, а не пропадает (Р-86). */}
+          <button type="button" className="btn" onClick={() => void submit(true)}>
             В архив
           </button>
           <button type="submit" className="btn btn--primary">
@@ -646,7 +711,7 @@ function DishEditor({
           </button>
         </div>
       </form>
-      <RemoveDish dish={dish} data={data} save={save} />
+      <RemoveDish dish={dish} data={data} save={save} onDone={onDone} />
     </div>
   )
 }
@@ -656,7 +721,7 @@ function DishEditor({
  * в шаблонах — только переносом в другое блюдо (Р-12). Чего у того нет,
  * оно берёт у удаляемого (Р-73).
  */
-function RemoveDish({ dish, data, save }: { dish: Dish; data: Data; save: Save }) {
+function RemoveDish({ dish, data, save, onDone }: { dish: Dish; data: Data; save: Save; onDone: () => void }) {
   const [moving, setMoving] = useState<string | null>(null)
   const used = intakeUsing(data.intake, dish.id)
   const needsMove = removeDishPlan(data, dish.id, null) === null
@@ -664,19 +729,20 @@ function RemoveDish({ dish, data, save }: { dish: Dish; data: Data; save: Save }
   // Что станет с выбранным блюдом — до удаления: вернуть рецепт с экрана нельзя (Р-73).
   const note = moving ? dishMoveNote(data, dish.id, moving) : ''
 
-  function remove(moveTo: string | null) {
+  async function remove(moveTo: string | null) {
     if (needsMove && moveTo === null) {
       setMoving('')
       return
     }
     if (!needsMove && !window.confirm(`Удалить «${dish.name}»? Записей с ним нет.`)) return
     const plan = removeDishPlan(data, dish.id, moveTo)
-    if (plan) void save(() => writePlan(plan))
+    // Карточка закрывается: заведут такое же блюдо снова — id тот же, и набранное до удаления всплыло бы.
+    if (plan && (await save(() => writePlan(plan)))) onDone()
   }
 
   return (
     <div className="cat__remove">
-      <button type="button" className="btn btn--danger" onClick={() => remove(null)}>
+      <button type="button" className="btn btn--danger" onClick={() => void remove(null)}>
         Удалить
       </button>
       {moving !== null && (
@@ -702,7 +768,7 @@ function RemoveDish({ dish, data, save }: { dish: Dish; data: Data; save: Save }
             <button type="button" className="btn" onClick={() => setMoving(null)}>
               Отмена
             </button>
-            <button type="button" className="btn btn--danger" disabled={!moving} onClick={() => remove(moving)}>
+            <button type="button" className="btn btn--danger" disabled={!moving} onClick={() => void remove(moving)}>
               Перенести и удалить
             </button>
           </div>

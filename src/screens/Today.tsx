@@ -6,7 +6,16 @@ import { ulid } from '../shared/core/id.ts'
 import type { Category, Dish, Intake, Meal, Norm, Skip, Template } from '../app/model.ts'
 import { activeDishes, createDishFromSearch } from '../modules/food/catalog.ts'
 import { clearMeal, dayMeals, viewedDay } from '../modules/food/day.ts'
-import { amountText, intakeInput, readIntake, removeQuestion, stepPortions, type IntakeInput } from '../modules/food/forms.ts'
+import {
+  amountText,
+  draftOf,
+  intakeInput,
+  removeQuestion,
+  stepPortions,
+  withDraft,
+  type Draft,
+  type IntakeInput,
+} from '../modules/food/forms.ts'
 import { kcalText, sumKcal } from '../modules/food/kcal.ts'
 import { kcalNormOn, kcalNumberText, type KcalRules } from '../modules/food/kcalNorm.ts'
 import { FORMS, formatNumber, MEAL_NAMES, MEALS, normCheckText, portions, touchText } from '../modules/food/labels.ts'
@@ -31,7 +40,7 @@ import {
   type PlacedItem,
   type TemplateKind,
 } from '../modules/food/templates.ts'
-import { useFood, writeTap, type Food } from '../modules/food/useFood.ts'
+import { useFood, writeIntakeEdit, writeTap, type Food } from '../modules/food/useFood.ts'
 import { clearSkip, createSkip, readMainMeals, skipKey, skipOf, skippedKeys } from '../modules/food/skips.ts'
 import {
   isQuiet,
@@ -60,6 +69,7 @@ import { CHANGES } from '../changes.ts'
 import { KcalBlock, KcalNormEditor } from './KcalNorm.tsx'
 import { DishChips, PickFound } from './Pick.tsx'
 import { Stars } from './Stars.tsx'
+import { useForms, type Forms } from './useForms.ts'
 import { Welcome } from './Welcome.tsx'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
 
@@ -213,6 +223,7 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
   const [chosen, setChosen] = useState<Meal | null | undefined>(undefined)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
+  const edits = useForms<Draft<IntakeInput>>()
   const current = isToday ? currentMeal(now, hours) : null
   const open = chosen === undefined ? current : chosen
 
@@ -289,7 +300,7 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
           open={meal === open}
           onToggle={() => setChosen(meal === open ? null : meal)}
           records={meals[meal]}
-          dayRecords={dayRecords}
+          edits={edits}
           dishes={dishes}
           live={live}
           categories={data.categories}
@@ -346,7 +357,7 @@ function MealBlock({
   open,
   onToggle,
   records,
-  dayRecords,
+  edits,
   dishes,
   live,
   categories,
@@ -368,7 +379,8 @@ function MealBlock({
   open: boolean
   onToggle: () => void
   records: Intake[]
-  dayRecords: Intake[]
+  /** Открытые правки записей — общие на день: запись могут переставить в другой приём. */
+  edits: Forms<Draft<IntakeInput>>
   dishes: ReadonlyMap<string, Dish>
   live: Dish[]
   categories: Category[]
@@ -387,7 +399,6 @@ function MealBlock({
   save: Save
   onNote: (text: string) => void
 }) {
-  const [editing, setEditing] = useState<string | null>(null)
   // Отметка у приёма с едой не действует: еда главнее (Р-59).
   const skip = skipOf(skips, intake, day, meal)
   const summary =
@@ -411,16 +422,18 @@ function MealBlock({
 
       {records.length > 0 && (
         <ul className="plain meal__records">
-          {records.map((record) =>
-            editing === record.id ? (
+          {records.map((record) => {
+            const draft = edits.get(record.id)
+            return draft ? (
               <RecordEditor
                 key={record.id}
                 record={record}
+                draft={draft}
+                onDraft={(next) => edits.change(record.id, () => next)}
                 dish={dishes.get(record.dishId)}
-                dayRecords={dayRecords}
                 places={places}
                 save={save}
-                onDone={() => setEditing(null)}
+                onDone={() => edits.close(record.id)}
               />
             ) : (
               <RecordRow
@@ -428,10 +441,10 @@ function MealBlock({
                 record={record}
                 dish={dishes.get(record.dishId)}
                 places={places}
-                onEdit={() => setEditing(record.id)}
+                onEdit={() => edits.open(record.id, {}, records.map((each) => each.id))}
               />
-            ),
-          )}
+            )
+          })}
         </ul>
       )}
 
@@ -495,24 +508,29 @@ function RecordRow({
 
 /**
  * Правка записи: приём, порции шагом ½ или граммы, время, оценка, место
- * и заметка — всё по желанию (Р-14, Р-18, Р-65, Р-70).
+ * и заметка — всё по желанию (Р-14, Р-18, Р-65, Р-70). Нетронутые поля —
+ * из записи, какая она сейчас: прибавленная тапом порция видна сразу (Р-86).
  */
 function RecordEditor({
   record,
+  draft,
+  onDraft,
   dish,
-  dayRecords,
   places,
   save,
   onDone,
 }: {
   record: Intake
+  draft: Draft<IntakeInput>
+  onDraft: (draft: Draft<IntakeInput>) => void
   dish: Dish | undefined
-  dayRecords: Intake[]
   places: readonly Place[]
   save: Save
   onDone: () => void
 }) {
-  const [input, setInput] = useState<IntakeInput>(() => intakeInput(record))
+  const saved = intakeInput(record)
+  const input = withDraft(saved, draft)
+  const setInput = (next: IntakeInput) => onDraft(draftOf(saved, next))
   const [problem, setProblem] = useState('')
   // Набранное в «Где» — отбор подсказок. Место, что уже стояло в записи или
   // поставлено тапом, отбором не считается: сменить его — тоже один тап.
@@ -520,12 +538,12 @@ function RecordEditor({
   const hints = placeHints(places, { id: record.id, date: record.date, meal: input.meal }, typedPlace)
 
   async function submit() {
-    const read = readIntake(input, record, dayRecords)
-    if ('problem' in read) {
-      setProblem(read.problem)
-      return
-    }
-    if (await save(() => db.put('intake', read.record))) onDone()
+    let refused = ''
+    const done = await save(async () => {
+      refused = await writeIntakeEdit(record.id, draft)
+    })
+    setProblem(refused)
+    if (done && !refused) onDone()
   }
 
   async function remove() {
