@@ -16,6 +16,7 @@ import {
   lineQuantity,
   missingText,
   notAtHomeText,
+  pastTripText,
   periodChip,
   periodTitle,
   PICKED_DAYS,
@@ -24,7 +25,9 @@ import {
   pickedTitle,
   productKey,
   quantityText,
+  readDay,
   readKeys,
+  sameTrip,
   SHOPPING_MIN_DAYS,
   SHOPPING_PERIODS,
   shoppingList,
@@ -561,5 +564,33 @@ describe('тексты', () => {
     expect(readKeys(['соль', 1, null, 'масло'])).toEqual(['соль', 'масло'])
     expect(readKeys(undefined)).toEqual([])
     expect(readKeys('соль')).toEqual([])
+  })
+})
+
+describe('поход: отметки живут сегодня и завтра — Р-89', () => {
+  it('сегодня и вчера — тот же поход, раньше — новый', () => {
+    expect(sameTrip(TODAY, TODAY)).toBe(true)
+    expect(sameTrip('2026-12-17', TODAY)).toBe(true)
+    expect(sameTrip('2026-12-16', TODAY)).toBe(false)
+    expect(sameTrip('2026-10-18', TODAY)).toBe(false)
+    expect(sameTrip('2026-12-31', '2027-01-01')).toBe(true)
+  })
+
+  it('день позже сегодняшнего (часы перевели) — отметки живы', () => {
+    expect(sameTrip('2026-12-25', TODAY)).toBe(true)
+  })
+
+  it('дня нет или он кривой — прежний поход', () => {
+    for (const stored of [undefined, null, 20261218, '', 'вчера', '2026-12', '2026-13-40']) {
+      expect(readDay(stored)).toBeNull()
+      expect(sameTrip(readDay(stored), TODAY)).toBe(false)
+    }
+    expect(readDay('2026-12-14')).toBe('2026-12-14')
+  })
+
+  it('строка о снятом: с днём, с другим годом, без дня', () => {
+    expect(pastTripText('2026-12-14', TODAY)).toBe('Отмеченное 14 декабря снято — это новый поход')
+    expect(pastTripText('2025-12-14', TODAY)).toBe('Отмеченное 14 декабря 2025 снято — это новый поход')
+    expect(pastTripText(null, TODAY)).toBe('Прежние отметки сняты — это новый поход')
   })
 })
