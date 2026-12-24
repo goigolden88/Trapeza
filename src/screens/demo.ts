@@ -2,7 +2,8 @@
  * Демо-данные «Трапезы» (Я-44, Я-45 «FamilyCore»): выдуманные записи каждого
  * хранилища от дня входа в демо — справочник, шаблон приёма, нормы недели,
  * основные приёмы, норма калорий, блюдо на эту неделю, пять недель еды и пара отметок «Не было». Видно день,
- * неделю, месяц и историю норм: «Сладкое» в прошлой неделе не уложилось.
+ * неделю, месяц и историю норм: «Сладкое» в прошлой неделе не уложилось, — и
+ * «В этот день»: месяц назад была кофейня (Р-87).
  *
  * Ядро кладёт записи в базу `trapeza-demo` при её создании и не синхронизирует
  * её. Всё здесь выдумано: репозиторий публичный. Названия справочника — без
@@ -14,7 +15,7 @@
  * а не в модуле.
  */
 
-import { addDays, type DateStr } from '../shared/core/dates.ts'
+import { addDays, addMonths, isDateStr, monthOf, type DateStr } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import type {
   Category,
@@ -412,6 +413,22 @@ export function demo(day: DateStr): DemoData {
         intake.push({ id: ulid(Date.parse(updatedAt)), updatedAt, date, meal, dishId: dishId(name), ...extra })
       }
     }
+  }
+
+  // Месяц назад ровно в это число — кофейня: на «Сегодня» есть «В этот день» (Р-87).
+  // Числа в том месяце нет — нет и записи: ядро такой срок не показывает.
+  const monthAgo = `${addMonths(monthOf(day), -1)}${day.slice(7)}`
+  if (isDateStr(monthAgo)) {
+    const updatedAt = stamp(monthAgo, '17:10')
+    intake.push({
+      id: ulid(Date.parse(updatedAt)),
+      updatedAt,
+      date: monthAgo,
+      meal: 'snack',
+      dishId: dishId('Кофе с молоком'),
+      rating: 5,
+      place: COFFEE,
+    })
   }
 
   const skips: Skip[] = SKIPS.map(([ago, meal, reason]) => {

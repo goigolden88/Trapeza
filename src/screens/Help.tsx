@@ -13,6 +13,7 @@ import { FILL_LIMIT } from '../modules/food/fill.ts'
 import { FORMS, hourText, monthsText, shareText } from '../modules/food/labels.ts'
 import { AISLE_NAMES, DEFAULT_AISLE, NOT_AT_HOME, UNIT_LIST } from '../modules/food/ingredients.ts'
 import { DEFAULT_MEAL_HOURS } from '../modules/food/meals.ts'
+import { HABIT_DAYS, HABIT_WINDOW_DAYS } from '../modules/food/memories.ts'
 import { MAX_LIMIT_DAYS, MIN_LIMIT_DAYS, MIN_NORM_DAYS, NORM_BARS_WEEKS, NORM_MIN_WEEKS, WEEK_DAYS } from '../modules/food/norms.ts'
 import { FREQUENT_MAX } from '../modules/food/picker.ts'
 import { PLACE_HINTS, SKIP, SKIP_TO, TAKE, TAKE_FROM } from '../modules/food/places.ts'
@@ -32,6 +33,8 @@ import { DAY_TOPIC, REMIND_AT } from '../modules/food/remind.ts'
 import { DEFAULT_QUIET, TEST_SECONDS } from '../shared/bell.ts'
 import { DEFAULT_WINDOW, SILENT_AFTER } from '../shared/notify.ts'
 import { ASK_SPANS } from '../shared/core/ask.ts'
+import { THEN_LIMIT } from '../shared/core/feed.ts'
+import { NEARBY_DAYS, NEARBY_LIMIT } from '../shared/core/nearby.ts'
 import { ASK_QUESTIONS } from './ask.ts'
 import { STALE_DAYS as BACKUP_DAYS } from '../shared/ui/backup.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
@@ -79,6 +82,22 @@ export function Help() {
           <li>
             <b>Сегодня</b> — завтрак, обед, ужин и перекус показанного дня: запись, повтор, «Как обычно?», норма
             калорий, если поставлена, нормы недели и итог дня.
+          </li>
+          <li>
+            <b>В этот день</b> — внизу «Сегодня»: что было в это же число месяц, полгода и год назад. Вспоминаются
+            места, где вы ели, — под местом блюда со звёздами — и блюда на {RATING_MAX}{' '}
+            {plural(RATING_MAX, ['звезду', 'звезды', 'звёзд'])}, съеденные без места. Привычное не показывается: место
+            или блюдо, которое за {days(HABIT_WINDOW_DAYS)} до того числа включительно встретилось {daysIn(HABIT_DAYS)}{' '}
+            или больше. Тап открывает тот день. На срок — до {THEN_LIMIT} {plural(THEN_LIMIT, ['строки', 'строк', 'строк'])}.
+            «Скрыть на сегодня» — завтра блок вернётся; вспоминать нечего — блока нет.
+          </li>
+          <li>
+            <b>Рядом</b> — под приёмами на «Сегодня»: что ждёт в других приложениях семьи, открытых на этом же
+            устройстве; строк — не больше {NEARBY_LIMIT}, тап открывает то приложение. Сосед, которого не открывали
+            дольше {daysOf(NEARBY_DAYS)}, молчит: о нынешних днях он не знает. Сама «Трапеза» говорит соседям одно —
+            сколько вчера приёмов без записи, без блюд и калорий. Всё это остаётся на устройстве и в сеть не уходит.
+            На iPhone блока нет: там приложения друг друга не видят. Никто не зовёт — блока тоже нет; не нужен —
+            «Настройки» → «Рядом».
           </li>
           <li>
             <b>Неделя</b> — нормы с историей, порции по дням, состав, приёмы по дням, что свойственно каждому дню
@@ -440,7 +459,8 @@ export function Help() {
           Значок с искрами в шапке «Сегодня», рядом с ⚙. Выбери вопрос — готовый («
           {ASK_QUESTIONS.map((each) => each.label).join('», «')}») или «Свой вопрос» — и период:{' '}
           {ASK_SPANS.map((each) => each.label).join(', ').toLocaleLowerCase('ru')}; последние дни до сегодня
-          включительно, а не календарный месяц. Вопрос, период, оговорка «чего приложение не знает» и записи
+          включительно, а не календарный месяц. Готовый вопрос ставит подходящий период сам; поменять можно, и
+          выбранное вами останется. Вопрос, период, оговорка «чего приложение не знает» и записи
           еды за период — одним текстом, тем же, что «Markdown для чтения» в «Настройках».
         </p>
         <p>
@@ -516,7 +536,8 @@ export function Help() {
         </p>
         <p>
           Обмен идёт сам: через {timeSpan(QUIET_MS)} после правки, при открытии приложения и когда
-          появляется сеть. Без сети записи копятся в очереди. Правки с двух устройств сливаются по записи —
+          появляется сеть. Включены напоминания — телефон обменивается и с закрытым приложением: перед
+          напоминанием и когда его будит браузер, а точного часа у этого нет. Без сети записи копятся в очереди. Правки с двух устройств сливаются по записи —
           побеждает более поздняя; одноимённые блюда и категории сливаются сами, и чего нет у
           одного блюда, берётся у другого.
         </p>

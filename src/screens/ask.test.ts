@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askPeriod } from '../shared/core/ask.ts'
+import { ASK_SPANS, askPeriod, askSpans } from '../shared/core/ask.ts'
 import { formatPeriod } from '../shared/core/dates.ts'
 import { SYNCED_STORES } from '../app/model.ts'
 import { createKcalNorm } from '../modules/food/kcalNorm.ts'
@@ -68,6 +68,15 @@ describe('«Спросить ИИ»: вопросы', () => {
   it('три готовых вопроса с разными id', () => {
     expect(ASK_QUESTIONS.map((each) => each.label)).toEqual(['Покупки на неделю', 'Разбор питания', 'Что изменилось'])
     expect(new Set(ASK_QUESTIONS.map((each) => each.id)).size).toBe(ASK_QUESTIONS.length)
+  })
+
+  it('каждый открывается с «Месяцем», «Всё время» не появляется — Р-87', () => {
+    expect(ASK_QUESTIONS.map((each) => [each.id, each.span])).toEqual([
+      ['shopping', 'month'],
+      ['diet', 'month'],
+      ['changes', 'month'],
+    ])
+    expect(askSpans(ASK_QUESTIONS)).toEqual(ASK_SPANS)
   })
 
   it('в текстах и в оговорке нет цифр: число устарело бы молча', () => {

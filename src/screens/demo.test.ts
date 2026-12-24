@@ -10,11 +10,13 @@ import {
   type DateStr,
 } from '../shared/core/dates.ts'
 import { checkDemo } from '../shared/core/demo.ts'
+import { onThisDay } from '../shared/core/feed.ts'
 import { config } from '../app/config.ts'
 import { planSize, reconcilePlan } from '../modules/food/catalog.ts'
 import { cookIdeas, weekDishes } from '../modules/food/cook.ts'
 import { sumKcal } from '../modules/food/kcal.ts'
 import { kcalNormOn, kcalOutcome } from '../modules/food/kcalNorm.ts'
+import { memories } from '../modules/food/memories.ts'
 import { nameId } from '../modules/food/names.ts'
 import { checkWeek, indexDays, NORM_MIN_WEEKS, normHistory } from '../modules/food/norms.ts'
 import { placeDishes, placesOf, placeVerdict, SKIP, TAKE } from '../modules/food/places.ts'
@@ -41,6 +43,10 @@ const DAYS: readonly DateStr[] = [
   '2026-10-18',
   '2026-03-01',
 ]
+
+it('числа в прошлом месяце нет — лишней записи в демо тоже нет — Р-87', () => {
+  expect(demo('2026-03-31').intake.filter((each) => each.date < '2026-03-01').every((each) => each.place === undefined)).toBe(true)
+})
 
 describe.each(DAYS)('демо от %s', (day) => {
   const data = demo(day)
@@ -156,6 +162,13 @@ describe.each(DAYS)('демо от %s', (day) => {
       expect(dishes.some((dish) => dish.rating === undefined)).toBe(true)
     }
     expect(data.intake.some((record) => record.note === 'в кафе')).toBe(false)
+  })
+
+  it('«В этот день»: месяц назад — кофейня с кофе на пять звёзд — Р-87', () => {
+    const found = onThisDay(memories(data, day), day)
+    expect(found.map((each) => [each.label, each.shown.map((item) => [item.title, item.detail])])).toEqual([
+      ['Месяц назад', [['Кофейня у парка', 'Кофе с молоком ★5']]],
+    ])
   })
 
   it('«Месяц» дня входа или прошлый — с несколькими полными неделями', () => {
