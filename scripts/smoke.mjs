@@ -2892,9 +2892,16 @@ async function repeatScenario() {
     `${line(templates, 'Обычный день ·')}; ${line(templates, 'Обычный завтрак ·')}`,
   )
 
+  await quietScenario()
+
   // ─ «Как обычно?» (Р-29) — на сегодняшнем дне, о вчерашнем. Вчера по часам
-  // этого компьютера записей нет. Завтрак — шаблон приёма, обед — приём из
-  // шаблона дня, ужин — обычные блюда: торт из недель «Недели».
+  // этого компьютера записей нет, а позавчера кладётся перекус: без него это
+  // был бы перерыв, и вопросов не было бы (Р-80). Завтрак — шаблон приёма,
+  // обед — приём из шаблона дня, ужин — обычные блюда: торт из недель «Недели».
+  await go(`/?day=${await daysAgo(2)}`)
+  await openMeal('Перекус')
+  await tapChip('Компот')
+  await sleep(800)
   await go('/')
   const usualRows = await run(`[...document.querySelectorAll('.usual__row')].map((el) => [
     el.querySelector('.usual__what')?.textContent.trim(),
@@ -2955,6 +2962,8 @@ async function repeatScenario() {
   )
   await act(`${usualHead}?.click()`)
   await sleep(500)
+
+  await writeAllScenario(usualRows ?? [])
 
   // Обычный день — четыре тапа: завтрак, обед, ужин «как обычно» и одно
   // отклонение тапом по блюду в открытом приёме.
@@ -3033,6 +3042,125 @@ async function repeatScenario() {
     granted && line(reminders, 'Напоминать не о чем').trim().startsWith('Напоминать не о чем — пришло пустое уведомление'),
     line(reminders, 'Напоминать не о чем') || line(reminders, 'Уведомление'),
   )
+}
+
+/**
+ * «Сегодня» после перерыва (Р-80). История есть — февраль и дальше, — а за
+ * три прошлых дня по часам этого компьютера записей нет: сегодняшнее
+ * очищается, и экран — тихий. Тап по блюду — снова обычный.
+ */
+async function quietScenario() {
+  const meals = ['Завтрак', 'Обед', 'Ужин', 'Перекус']
+  const summaries = async () => {
+    const list = []
+    for (const meal of meals) list.push(await mealSummary(meal))
+    return list
+  }
+  const look = () => run(`({
+    card: document.querySelector('.quiet p')?.textContent.trim() ?? '',
+    links: [...document.querySelectorAll('.quiet a')].map((el) => [el.textContent.trim(), el.getAttribute('href')]),
+    skips: [...document.querySelectorAll('.meal button')].filter((el) => el.textContent.trim() === 'Не было').length,
+    picks: document.querySelectorAll('.meal__pick').length,
+    asked: [...document.querySelectorAll('.fold__btn')].some((el) => el.textContent.trim() === 'Как обычно?'),
+  })`)
+
+  await go('/')
+  await act(`window.confirm = () => true`)
+  for (const meal of meals) {
+    await clickInMeal(meal, 'Очистить')
+    await sleep(800)
+  }
+  await reload()
+  await settle()
+  const quiet = await look()
+  const quietMeals = await summaries()
+  const quietFit = await atWidths([320, 360], `(() => {
+    const links = [...document.querySelectorAll('.quiet a')].map((el) => el.getBoundingClientRect().height)
+    return { low: links.filter((height) => height < 44).length, ...(${fitOf('.quiet, .quiet p, .quiet a, .meal > .fold__head > *')}) }
+  })()`)
+  check(
+    'после перерыва «Сегодня» тихое: карточка с «Покупками» и «Кафе», ни «Как обычно?», ни «не записан», ни «Не было»; текущий приём открыт — Р-80',
+    quiet?.card === 'Начать можно с любого приёма — прошлые дни заполнять не нужно.' &&
+      JSON.stringify(quiet.links) === JSON.stringify([['Покупки', '#/shopping'], ['Кафе', '#/dishes?v=cafe']]) &&
+      quiet.skips === 0 &&
+      quiet.picks === 1 &&
+      quiet.asked === false &&
+      JSON.stringify([...quietMeals].sort()) === JSON.stringify(['', '', '', '· сейчас']),
+    `${JSON.stringify(quiet)}; ${JSON.stringify(quietMeals)}`,
+  )
+  check(
+    'тихая карточка на 320 и 360: надписи целиком, касания от 44, вбок не листается — Р-80',
+    quietFit.every(({ seen }) => seen?.low === 0 && fits(seen)),
+    JSON.stringify(quietFit),
+  )
+
+  // Прошлый день, открытый руками, — как всегда.
+  await go(`/?day=${await daysAgo(1)}`)
+  const past = await look()
+  const pastMeals = await summaries()
+  await go('/')
+
+  // Те же щи и компот, что стояли сегодня до очистки.
+  await tapChip('Щи')
+  await sleep(800)
+  const back = await look()
+  const backMeals = await summaries()
+  await tapChip('Компот')
+  await sleep(800)
+  check(
+    'один тап по блюду — карточки нет, экран обычный, о прошлых днях не спрашивают; прошлый день и до того был обычным, с «Не было» — Р-80',
+    back?.card === '' &&
+      back.asked === false &&
+      backMeals.filter((each) => each === '· не записан').length === 3 &&
+      backMeals.includes('· 1 блюдо · сейчас') &&
+      past?.card === '' &&
+      past.skips === 3 &&
+      pastMeals.every((each) => each === '· не записан'),
+    `${JSON.stringify(back)}; ${JSON.stringify(backMeals)}; вчера ${JSON.stringify(past)}, ${JSON.stringify(pastMeals)}`,
+  )
+}
+
+/**
+ * «Записать все» (Р-80): двойным тапом, каждому приёму — то, что на его
+ * кнопке. Записанное тут же и стирается: дальше те же приёмы — по одному.
+ * `rows` — строки «Как обычно?»: что спрошено и что на кнопке.
+ */
+async function writeAllScenario(rows) {
+  const label = `Записать все ${rows.length}`
+  const fit = await atWidths([320, 360], fitOf('.usual__row, .usual__row button, .usual__all'))
+  await act(`
+    const all = byText('button', ${JSON.stringify(label)})
+    all?.click()
+    all?.click()
+  `)
+  await sleep(1200)
+  const note = await status()
+  const left = await run(`document.querySelectorAll('.usual__row, .usual__all').length`)
+  const yesterday = await daysAgo(1)
+  await go(`/?day=${yesterday}`)
+  const written = await run(`[...document.querySelectorAll('.meal')].slice(0, 3).map((el) => el.querySelector('.meal__records')?.innerText.replace(/\\s+/g, ' ').trim() ?? '')`)
+  check(
+    '«Записать все» двойным тапом: вчерашние приёмы записаны по разу, вопросов не осталось, наверху — что записано — Р-80',
+    rows.length >= 3 &&
+      left === 0 &&
+      note === rows.map(([what, offer]) => `${what.replace('не записан', offer)}`).join('; ') &&
+      JSON.stringify(written) === JSON.stringify(['Щи Компот', 'Борщ', 'Торт']),
+    `«${note}»; осталось ${left}; ${JSON.stringify(written)}`,
+  )
+  check(
+    '«Записать все» и строки «Как обычно?» на 320 и 360: надписи целиком, касания от 44, вбок не листается — Р-80',
+    fit.every(({ seen }) => fits(seen)),
+    JSON.stringify(fit),
+  )
+
+  await act(`window.confirm = () => true`)
+  for (const [what] of rows) {
+    const [when, meal] = what.replace(' — не записан', '').split(', ')
+    await go(when === 'Вчера' ? `/?day=${yesterday}` : '/')
+    await clickInMeal(`${meal[0].toUpperCase()}${meal.slice(1)}`, 'Очистить')
+    await sleep(800)
+  }
+  await go('/')
 }
 
 /**

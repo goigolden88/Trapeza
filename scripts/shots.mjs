@@ -106,6 +106,27 @@ async function leaveDemo() {
   await waitFor(`!window.__inDemo && document.readyState === 'complete'`, 'страница после выхода из демо')
 }
 
+/** Та же страница неделю спустя: записи демо кончились семь дней назад. Часы сдвинуты только у неё. */
+async function weekLater() {
+  const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `{
+      const later = ${Date.parse(NOW) + 7 * 24 * 60 * 60 * 1000}
+      globalThis.Date = class extends Date {
+        constructor(...args) {
+          super(...(args.length === 0 ? [later] : args))
+        }
+        static now() {
+          return later
+        }
+      }
+    }`,
+  })
+  await run(`window.__before = true`)
+  await send('Page.reload')
+  await waitFor(`!window.__before && document.readyState === 'complete' && ${exists('.meal')}`, '«Сегодня» неделю спустя')
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+}
+
 /** Ответ ИИ с блюдами — в поле импорта, и «Разобрать». */
 const answer = (dishes) => async () => {
   await run(`(() => {
@@ -161,6 +182,30 @@ const SCREENS = [
     title: 'Сегодня',
     ready: exists('.meal__records'),
     steps: [[tap('[aria-label^="Поправить: "]'), exists('[name="intake-portions"]')]],
+  },
+  {
+    // Завтрак очищен: с обедом ждут двое — под ними «Записать все» (Р-80).
+    name: 'today-usual',
+    route: '/',
+    title: 'Сегодня',
+    ready: exists('.usual__row'),
+    steps: [
+      [
+        async () => {
+          await run(`window.confirm = () => true`)
+          await tap('.meal button', 'Очистить')()
+        },
+        exists('.usual__all'),
+      ],
+    ],
+  },
+  {
+    // Через неделю после последней записи: норма калорий есть, а блока «Калории» и вопросов нет (Р-80).
+    name: 'today-quiet',
+    route: '/',
+    title: 'Сегодня',
+    ready: exists('.meal__records'),
+    steps: [[weekLater, `!window.__before && ${exists('.quiet')}`]],
   },
   { name: 'yesterday', route: `/?day=${YESTERDAY}`, title: 'День', ready: exists('.meal__records') },
   // Норма калорий (Р-78): день с «✓», форма на «Сегодня» и раздел «Настроек».
@@ -522,8 +567,8 @@ const MEASURE = `(() => {
     if (box.height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - box.height) })
   }
 
-  // Блок «Калории» и «Заполнить с ИИ»: кнопки, поля и ссылки на блюда — под палец.
-  for (const el of root.querySelectorAll('.kcal a, .kcal button, .kcal input, .import button, .import textarea')) {
+  // Блок «Калории», «Заполнить с ИИ», «Как обычно?» и карточка после перерыва: кнопки, поля и ссылки — под палец.
+  for (const el of root.querySelectorAll('.kcal a, .kcal button, .kcal input, .import button, .import textarea, .usual__row button, .usual__all, .quiet a')) {
     const { height } = el.getBoundingClientRect()
     if (visible(el) && height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - height) })
   }
