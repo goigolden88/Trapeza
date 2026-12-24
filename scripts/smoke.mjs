@@ -146,8 +146,7 @@ const problems = []
 const checks = []
 
 function check(what, passed, seen = '') {
-  checks.push({ what, passed, seen })
-}
+  checks.push({ what, passed, seen })}
 
 let socket
 let seq = 0
@@ -739,8 +738,8 @@ async function scenario() {
   check('«Нет, начну своё» — предложение демо больше не появляется', !has(declined, 'Посмотреть на демо-данных'))
   const database = await run(`indexedDB.databases().then((list) => list.map((each) => each.name).sort().join(', '))`)
   check(
-    'база данных называется trapeza, рядом — общая база семьи family и база клиента «Звонка» (Р-10, Р-77, Я-35 «FamilyCore»)',
-    database === 'family, trapeza, zvonok',
+    'база данных называется trapeza, рядом — общие базы семьи family и nearby и база клиента «Звонка» (Р-10, Р-77, Я-35, Я-58 «FamilyCore»)',
+    database === 'family, nearby, trapeza, zvonok',
     `базы: ${database}`,
   )
 
@@ -1467,7 +1466,173 @@ async function scenario() {
   await kcalScenario()
   await fillScenario()
   await editScenario()
+  await aroundScenario()
   await demoScenario()
+}
+
+/**
+ * Действие `work` над хранилищем `store` базы `base` — прямо в браузере, мимо
+ * приложения. Без номера версии, как общие базы ядра (`openShared`): базы ещё
+ * нет — заводится с этим хранилищем.
+ */
+const inBase = (base, store, work) =>
+  run(`new Promise((done, fail) => {
+    const request = indexedDB.open(${JSON.stringify(base)})
+    request.onupgradeneeded = () => request.result.createObjectStore(${JSON.stringify(store)}, { keyPath: 'key' })
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction(${JSON.stringify(store)}, 'readwrite')
+      const store = tx.objectStore(${JSON.stringify(store)})
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+      // Брошенное в обработчике события до обещания не дошло бы, и прогон ждал бы вечно.
+      try {
+        ;(() => { ${work} })()
+      } catch (failure) {
+        fail(failure)
+      }
+    }
+  })`)
+
+/** Сосед, который зовёт, — строкой в общей базе; убирает его конец `demoScenario`. */
+const NEIGHBOUR = 'avto'
+
+/** Блоки «Сегодня» вокруг записи (Р-87): что на экране и где стоит. */
+const around = () =>
+  run(`(() => {
+    const flat = (el) => el.textContent.replace(/\\u00A0/g, ' ').replace(/\\s+/g, ' ').trim()
+    const order = [...document.querySelectorAll('.meal, .nearby, .day-sum, .then')]
+      .map((el) => ['meal', 'nearby', 'day-sum', 'then'].find((name) => el.classList.contains(name)))
+    return {
+      title: document.querySelector('h1')?.textContent.trim(),
+      order: order.filter((name, at) => name !== order[at - 1]).join(', '),
+      nearby: [...document.querySelectorAll('.nearby__row')].map((el) => [flat(el), new URL(el.href).pathname + new URL(el.href).hash]),
+      then: [...document.querySelectorAll('.then')].map((el) => flat(el.querySelector('.then__when'))),
+      rows: [...document.querySelectorAll('.then__row')].map((el) => [...el.children].map(flat)),
+    }
+  })()`)
+
+/** Высоты строк — под палец ли. */
+const lowest = (selector) => `Math.min(...[...document.querySelectorAll(${JSON.stringify(selector)})].map((el) => el.getBoundingClientRect().height))`
+
+/**
+ * «Рядом» и «В этот день» (Р-87) на настоящей базе: сосед — строкой в общей
+ * базе, еда с местом — в это же число прошлого месяца, а числа там нет —
+ * прошлого года. Записи за собой убирает; соседа — нет: он нужен демо, где
+ * его не должно быть видно.
+ */
+async function aroundScenario() {
+  const place = 'Кофейня прогона'
+  const [label, then] = await run(`(() => {
+    const now = new Date()
+    const pad = (n) => String(n).padStart(2, '0')
+    const back = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate())
+    const month = back.getDate() === now.getDate()
+    const day = month ? back : new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())
+    return [month ? 'Месяц назад' : 'Год назад', day.getFullYear() + '-' + pad(day.getMonth() + 1) + '-' + pad(day.getDate())]
+  })()`)
+  const today = await daysAgo(0)
+  await inBase(
+    'nearby',
+    'apps',
+    `store.put({ key: '${NEIGHBOUR}', value: { name: 'Авто', path: '/Avto/', computedOn: '${today}',
+      attention: [{ label: 'Штрафы не оплачены', count: 1, day: '${today}', link: '/' }] } })`,
+  )
+  const ids = ['01SMOKETHEN000000000000001', '01SMOKETHEN000000000000002']
+  await inBase(
+    'trapeza',
+    'intake',
+    `const both = { updatedAt: new Date().toISOString(), date: '${then}', meal: 'lunch', place: '${place}' }
+      store.put({ id: '${ids[0]}', dishId: 'dish:щи', rating: 5, ...both })
+      store.put({ id: '${ids[1]}', dishId: 'dish:компот', rating: 4, ...both })`,
+  )
+
+  await go('/')
+  const both = `${TODAY_READY} && document.querySelector('.nearby__row') !== null && document.querySelector('.then__row') !== null`
+  await reload(both, '«Рядом» и «В этот день» на «Сегодня»')
+  const seen = await around()
+  check(
+    '«Рядом» под приёмами — строка соседа ведёт на его экран; «В этот день» последним — место и что там ели, со звёздами — Р-87',
+    JSON.stringify(seen?.nearby.map(([text, to]) => [text.replace(/ ?›$/, ''), to])) ===
+      JSON.stringify([['Авто: штрафы не оплачены · 1', '/Avto/#/']]) &&
+      /^meal, nearby, (day-sum, )?then$/.test(seen.order) &&
+      seen.then.length === 1 &&
+      seen.then[0].startsWith(`${label}, `) &&
+      JSON.stringify(seen.rows) === JSON.stringify([[place, 'Щи ★5, Компот ★4']]),
+    JSON.stringify(seen),
+  )
+  const fit = await atWidths([320, 360, 768], fitOf('.nearby__row, .nearby__row > *, .then__row, .then__row > *'))
+  const heights = await atWidths([320, 360, 768], lowest('.nearby__row, .then__row'))
+  check(
+    '«Рядом» и «В этот день» на 320, 360 и 768: строки от 44, надписи целиком, без прокрутки вбок — Р-87',
+    fit.every((each) => fits(each.seen)) && heights.every((each) => each.seen >= 44),
+    `${JSON.stringify(fit)}; ${JSON.stringify(heights)}`,
+  )
+
+  // ─ Тап со дна экрана: тот день, и с начала.
+  await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(500)
+  const from = await run(`(() => { window.scrollTo(0, document.documentElement.scrollHeight); return window.scrollY })()`)
+  await act(`document.querySelector('.then__row')?.click()`)
+  await waitFor(`document.querySelector('[aria-label="Поправить: Щи"]') !== null && document.querySelector('h1')?.textContent.trim() === 'День'`, 'день из «В этот день»')
+  await settle()
+  const past = await around()
+  const opened = await run(`({ hash: location.hash, top: window.scrollY })`)
+  await run('history.back()')
+  await waitFor(both, '«Сегодня» после «Назад»')
+  const back = await run('location.hash')
+  await go(`/?day=${then}`)
+  await act(`byText('button', 'К сегодняшнему дню')?.click()`)
+  await waitFor(both, '«Сегодня» после «К сегодняшнему дню»')
+  const returned = await run('location.hash')
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(500)
+  check(
+    'тап в «В этот день» открывает тот день сверху; в прошлом дне ни «Рядом», ни «В этот день»; «Назад» и «К сегодняшнему дню» — на «Сегодня» — Р-87',
+    from > 0 &&
+      opened?.hash === `#/?day=${then}` &&
+      opened.top === 0 &&
+      past?.nearby.length === 0 &&
+      past.rows.length === 0 &&
+      back === '#/' &&
+      returned === '#/',
+    `листали до ${from}; ${JSON.stringify(opened)}; ${JSON.stringify(past)}; «Назад» ${back}; «К сегодняшнему» ${returned}`,
+  )
+
+  // ─ Выключатель: раздел свёрнут, сразу за «Напоминаниями»; помнит устройство.
+  const toggle = `[...document.querySelectorAll('.check')].find((el) => el.textContent.trim().startsWith('Показывать на главном экране'))?.querySelector('input')`
+  const titles = async () => {
+    await go('/settings')
+    const found = await foldTitles()
+    await unfold('Рядом')
+    return found ?? []
+  }
+  const sections = await titles()
+  const settings = await screen()
+  await act(`${toggle}?.click()`)
+  await sleep(500)
+  await go('/')
+  await reload(`${TODAY_READY} && document.querySelector('.then__row') !== null`, '«Сегодня» без «Рядом»')
+  await settle()
+  const off = await around()
+  await titles()
+  const kept = await run(`${toggle}?.checked`)
+  await act(`${toggle}?.click()`)
+  await sleep(500)
+  await go('/')
+  await waitFor(both, '«Рядом» снова включено')
+  check(
+    '«Настройки» → «Рядом» — за «Напоминаниями»: сказано, что видят соседи; выключил — блока нет и после перезагрузки — Р-87',
+    sections.indexOf('Рядом') === sections.indexOf('Напоминания') + 1 &&
+      has(settings, 'приёмы без записи') &&
+      has(settings, 'только для этого устройства') &&
+      off?.nearby.length === 0 &&
+      kept === false,
+    `${sections.join(', ')}; без «Рядом»: ${JSON.stringify(off?.nearby)}; галочка ${kept}`,
+  )
+
+  await inBase('trapeza', 'intake', `${JSON.stringify(ids)}.forEach((id) => store.delete(id))`)
+  await reload()
 }
 
 /**
@@ -1931,6 +2096,17 @@ async function demoScenario() {
   await go('/')
   await waitFor(TODAY_READY, 'приёмы на «Сегодня» в демо')
   const today = await screen()
+  // Сосед в общей базе есть (`aroundScenario`), а в демо его не видно (Р-87).
+  const monthAgo = await run(`(() => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()).getDate() === now.getDate() })()`)
+  if (monthAgo) await waitFor(`document.querySelector('.then__row') !== null`, '«В этот день» в демо')
+  await settle()
+  const blocks = await around()
+  check(
+    'демо: «Рядом» нет, «В этот день» — кофейня месяц назад, а числа в том месяце нет — и блока нет — Р-87',
+    blocks?.nearby.length === 0 &&
+      JSON.stringify(blocks.rows) === JSON.stringify(monthAgo ? [['Кофейня у парка', 'Кофе с молоком ★5']] : []),
+    JSON.stringify(blocks),
+  )
   const todayBreakfast = await mealSummary('Завтрак')
   // Норма калорий (Р-78): вчера был чай без калорий — «не ясно», неделю назад известно всё.
   const kcalState = () => run(`document.querySelector('.kcal__state')?.textContent.replace(/\\s/g, ' ').trim() ?? ''`)
@@ -2008,8 +2184,8 @@ async function demoScenario() {
   const titles = (await foldTitles()) ?? []
   const settings = await screen()
   check(
-    'демо: в «Настройках» нет «Синхронизации», в «Демо-данных» — «Выйти из демо»',
-    !titles.includes('Синхронизация') && titles.includes('Демо-данные') && has(settings, 'Выйти из демо'),
+    'демо: в «Настройках» нет «Синхронизации» и «Рядом», в «Демо-данных» — «Выйти из демо»',
+    !titles.includes('Синхронизация') && !titles.includes('Рядом') && titles.includes('Демо-данные') && has(settings, 'Выйти из демо'),
     titles.join(', '),
   )
   check('демо живёт в своей базе trapeza-demo', (await databases())?.includes('trapeza-demo'), await databases())
@@ -2047,6 +2223,7 @@ async function demoScenario() {
   await act(`document.querySelector('.check input')?.click()`)
   await sleep(500)
   await send('Fetch.disable')
+  await inBase('nearby', 'apps', `store.delete('${NEIGHBOUR}')`)
 }
 
 /**
@@ -3232,6 +3409,7 @@ async function pickedScenario() {
  * «Спросить ИИ» (Я-50 «FamilyCore») на демо: значок с искрами в шапке
  * «Сегодня» ведёт на `#/ai`; три вопроса «Трапезы» и «Свой вопрос», чипы
  * периода; «Собираю записи…» сменяется размером текста, «Скопировать» активна.
+ * Вопросы открываются с месяцем, выбранное руками остаётся (Р-87);
  * «Что изменилось» за 7 дней: в тексте — вопрос и таблица недель (Р-83).
  */
 async function askScenario() {
@@ -3245,6 +3423,20 @@ async function askScenario() {
   const copy = await act(`return byText('button', 'Скопировать')?.disabled ?? null`)
   const questions = chips?.filter(([group]) => group === 'Вопрос').map(([, label]) => label) ?? []
   const spans = chips?.filter(([group]) => group === 'Период').map(([, label]) => label) ?? []
+  const tapChoice = (group, label) =>
+    act(`[...document.querySelectorAll('.chips[aria-label="${group}"] .chip')].find((el) => el.textContent.trim() === ${JSON.stringify(label)})?.click()`)
+  const chosenSpan = () => run(`document.querySelector('.chips[aria-label="Период"] [aria-checked="true"]')?.textContent.trim() ?? ''`)
+  const opensWith = []
+  for (const label of questions.slice(0, 3)) {
+    await tapChoice('Вопрос', label)
+    await sleep(200)
+    opensWith.push(await chosenSpan())
+  }
+  check(
+    'демо: готовые вопросы открываются с «Месяцем» — Р-87',
+    JSON.stringify(opensWith) === JSON.stringify(['Месяц', 'Месяц', 'Месяц']),
+    JSON.stringify(opensWith),
+  )
   check(
     'демо: значок «Спросить ИИ» ведёт на #/ai — вопросы «Трапезы», чипы периода, размер текста, «Скопировать» активна — Я-50 «FamilyCore»',
     JSON.stringify(questions) === JSON.stringify(['Покупки на неделю', 'Разбор питания', 'Что изменилось', 'Свой вопрос']) &&
@@ -3257,8 +3449,20 @@ async function askScenario() {
   )
 
   // Демо — пять недель до сегодня: за 7 дней таблица — вся история, а дни — только периода.
-  await act(`[...document.querySelectorAll('.chips[aria-label="Вопрос"] .chip')].find((el) => el.textContent.trim() === 'Что изменилось')?.click()`)
-  await sleep(300)
+  // Период — руками и до смены вопроса: он остаётся, а подходящий назван.
+  await tapChoice('Вопрос', 'Разбор питания')
+  await sleep(200)
+  await tapChoice('Период', '7 дней')
+  await sleep(200)
+  await tapChoice('Вопрос', 'Что изменилось')
+  await sleep(500)
+  const byHand = await chosenSpan()
+  const fitsText = line((await screen()).replace(/ /g, ' '), 'К этому вопросу подходит')
+  check(
+    'демо: период, выбранный руками, остаётся при смене вопроса — «К этому вопросу подходит: Месяц» — Р-87',
+    byHand === '7 дней' && fitsText.includes('К этому вопросу подходит: Месяц'),
+    `${byHand}; «${fitsText}»`,
+  )
   await unfold('Показать текст')
   const text = await run(`document.querySelector('pre.prompt')?.textContent.replace(/\\u00A0/g, ' ') ?? ''`)
   const weeks = text.split('\n').filter((each) => /^\| \d/.test(each))
