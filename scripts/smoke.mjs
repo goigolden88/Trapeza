@@ -1764,6 +1764,7 @@ async function demoScenario() {
 
   await shoppingScenario()
   await cookScenario()
+  await pickedScenario()
   await askScenario()
 
   await go('/settings')
@@ -2430,6 +2431,9 @@ async function shoppingScenario() {
   await act(`document.querySelector('.screen-head__tools a[aria-label="Покупки"]')?.click()`)
   await waitFor(`document.querySelector('.shop-item') !== null`, 'строки списка на «Покупках»')
   const hash = await run('location.hash')
+  // В демо выбран куриный суп, и открыто «На выбранное» (Р-82); здесь — про средний список.
+  await act(`byText('.shop-kinds .chip', 'Как обычно')?.click()`)
+  await waitFor(`document.querySelector('.shop__basis') !== null`, 'основание «Как обычно»')
   const shop = await screen()
   const chips = await run(`[...document.querySelectorAll('[aria-label="На сколько дней"] .chip')].map((el) => [el.textContent.trim(), el.getAttribute('aria-pressed')])`)
   const layout = await run(`(() => {
@@ -2646,6 +2650,140 @@ async function cookScenario() {
       /^Гречка: \d+ порци/.test(searched?.[1] ?? '') &&
       JSON.stringify(dropped) === JSON.stringify(['Куриный суп: 4 порции']),
     `${found}; ${JSON.stringify(searched)} → ${JSON.stringify(dropped)}`,
+  )
+}
+
+/**
+ * «Покупки» на выбранное (Р-82) на демо: к куриному супу на неделю ставятся борщ
+ * и котлета без состава — список ровно на порции, «+» его пересчитывает, котлета
+ * названа и ведёт на «Блюда»; «куплено» — общее с «Как обычно». Суп записали
+ * в еду, остальное убрали — открыт «Как обычно» и ссылка «Выбрать блюда на неделю».
+ */
+async function pickedScenario() {
+  const COOK_READY = `document.querySelector('.cook .search') !== null`
+  const PICKED_READY = `document.querySelector('.shop-pick') !== null && document.querySelector('.shop-item') !== null`
+  const picks = () => run(`[...document.querySelectorAll('.shop-pick__text')].map((el) => el.textContent.replace(/\\u00A0/g, ' '))`)
+  const rowOf = (name) => `[...document.querySelectorAll('.shop-item')]
+    .find((el) => el.querySelector('.shop-item__text').firstChild.textContent === ${JSON.stringify(name)})`
+  const quantity = (name) => run(`${rowOf(name)}?.querySelector('.shop-item__qty')?.textContent.trim() ?? ''`)
+  /** Порции строки «Борщ — 1,5 порции» числом. */
+  const count = (text) => Number(/— ([\d,]+) порци/.exec(text ?? '')?.[1].replace(',', '.'))
+  /** Граммы продукта на столько порций — вверх до десяти. */
+  const grams = (perPortion, portions) => `${Math.ceil((perPortion * portions) / 10) * 10} г`
+
+  await go('/shopping?v=cook')
+  await waitFor(COOK_READY, '«Что приготовить» перед выбором')
+  for (const [at, name] of ['Борщ', 'Котлета'].entries()) {
+    await act(`set(document.querySelector('.cook .search'), ${JSON.stringify(name)})`)
+    await sleep(400)
+    await act(`document.querySelector('[aria-label=${JSON.stringify(`На эту неделю: ${name}`)}]')?.click()`)
+    await waitFor(`document.querySelectorAll('.cook__week .cook__row').length === ${at + 2}`, `${name} в списке недели`)
+  }
+  await act(`byText('.shop-views .chip', 'Покупки')?.click()`)
+  await waitFor(PICKED_READY, '«На выбранное» на «Покупках»')
+
+  const kinds = await run(`[...document.querySelectorAll('.shop-kinds .chip')].map((el) => [el.textContent.trim(), el.getAttribute('aria-pressed')])`)
+  const periods = await run(`document.querySelector('[aria-label="На сколько дней"]') !== null`)
+  const before = await picks()
+  const left = await run(`[...document.querySelectorAll('.shop-picks .shop__dish')].map((el) => el.textContent.trim())`)
+  const beet = await quantity('Свёкла')
+  const potato = await quantity('Картофель')
+  await act(`const plus = document.querySelector('[aria-label="Борщ: больше на половину"]'); plus?.click(); plus?.click()`)
+  await sleep(700)
+  const after = await picks()
+  const beetAfter = await quantity('Свёкла')
+  const was = count(before?.[1])
+  check(
+    'демо: выбраны суп и борщ — «Покупки» открыты на «На выбранное» без чипов периода: порции × состав, «+» пересчитывает, котлета без состава названа — Р-82',
+    JSON.stringify(kinds) === JSON.stringify([['На выбранное', 'true'], ['Как обычно', 'false']]) &&
+      periods === false &&
+      before?.length === 2 &&
+      before[0] === 'Куриный суп — 4 порции' &&
+      before[1].startsWith('Борщ — ') &&
+      JSON.stringify(left) === JSON.stringify(['Котлета — нет состава, не в списке']) &&
+      beet === grams(60, was) &&
+      potato === `${Math.ceil((80 * 4 + 60 * was) / 10) * 10} г` &&
+      count(after?.[1]) === was + 1 &&
+      beetAfter === grams(60, was + 1),
+    `${JSON.stringify(kinds)}; ${JSON.stringify(before)} → ${JSON.stringify(after)}; свёкла ${beet} → ${beetAfter}, картофель ${potato}; ${JSON.stringify(left)}`,
+  )
+
+  const fit = await atWidths([320, 360], fitOf('.shop-views .chip, .shop-kinds .chip, .shop-pick__text, .shop-pick button, .shop-picks .shop__dish, .shop-item button'))
+  check(
+    'на 320 и 360 «На выбранное» вбок не листается, надписи целиком, кнопки от 44 — Р-82',
+    fit.every(({ seen }) => fits(seen)),
+    JSON.stringify(fit),
+  )
+
+  await act(`
+    Object.defineProperty(navigator, 'share', { value: undefined, configurable: true })
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.smokeShared = text } }, configurable: true })
+  `)
+  await act(`${rowOf('Картофель')}?.querySelector('.check-btn').click()`)
+  await sleep(400)
+  await act(`byText('button', 'Поделиться')?.click()`)
+  await sleep(400)
+  const shared = String(await run('window.smokeShared ?? ""')).split('\n')
+  await act(`byText('.shop-kinds .chip', 'Как обычно')?.click()`)
+  await waitFor(`document.querySelector('.shop__basis') !== null`, '«Как обычно» из «На выбранное»')
+  const usualHash = await run('location.hash')
+  const done = await run(`${rowOf('Картофель')}?.classList.contains('shop-item--done') ?? null`)
+  await run('history.back()')
+  await waitFor(PICKED_READY, '«Назад» — к «На выбранное»')
+  await act(`byText('button', 'Новый список')?.click()`)
+  await sleep(400)
+  const cleared = await run(`document.querySelectorAll('.shop-item--done').length`)
+  check(
+    '«Поделиться» — «Покупки: Куриный суп, Борщ» без купленного; куплено в одном виде — отмечено и в другом; «Назад» держит вид — Р-82',
+    shared[0] === 'Покупки: Куриный суп, Борщ' &&
+      shared.includes(`— Свёкла ${beetAfter}`) &&
+      !shared.some((row) => row.startsWith('— Картофель')) &&
+      usualHash === '#/shopping?v=usual' &&
+      done === true &&
+      cleared === 0,
+    `${JSON.stringify(shared.slice(0, 4))}; ${usualHash}; картофель куплен: ${done}; после «Новый список» ${cleared}`,
+  )
+
+  await act(`document.querySelector('.shop-picks .shop__dish')?.click()`)
+  await sleep(900)
+  const dishHash = decodeURIComponent(String(await run('location.hash')))
+
+  await go('/shopping?v=cook')
+  await waitFor(COOK_READY, '«Что приготовить» перед «Убрать»')
+  await act(`document.querySelector('[aria-label="Убрать: Борщ"]')?.click()`)
+  await waitFor(`document.querySelectorAll('.cook__week .cook__row').length === 2`, 'список недели без борща')
+  await go('/shopping')
+  await waitFor(PICKED_READY, '«На выбранное» без борща')
+  const stays = await picks()
+  await go('/')
+  await waitFor(TODAY_READY, 'приёмы на «Сегодня» в демо')
+  await tapChip('Куриный суп')
+  await sleep(900)
+  await go('/shopping')
+  await waitFor(`document.querySelector('.shop-picks .shop__dish') !== null`, '«На выбранное» с одной котлетой')
+  const noProducts = await run(`document.querySelector('.shop-pick') === null && document.querySelector('.shop-item') === null`)
+  await go('/shopping?v=cook')
+  await waitFor(COOK_READY, '«Что приготовить» перед последним «Убрать»')
+  await act(`document.querySelector('[aria-label="Убрать: Котлета"]')?.click()`)
+  await waitFor(`document.querySelector('.cook__week') === null`, 'пустой список недели')
+  await go('/shopping')
+  await waitFor(`document.querySelector('.shop__basis') !== null`, '«Как обычно» без выбранного')
+  const last = await run(`({
+    kinds: document.querySelector('.shop-kinds') !== null,
+    periods: document.querySelectorAll('[aria-label="На сколько дней"] .chip').length,
+    choose: document.querySelector('.shop__choose')?.textContent.trim() ?? '',
+    to: document.querySelector('.shop__choose')?.getAttribute('href') ?? '',
+  })`)
+  check(
+    'блюдо без состава — тап ведёт к нему; съели суп — ушёл из «На выбранное»; не осталось ничего — «Как обычно» и «Выбрать блюда на неделю» — Р-82',
+    dishHash === '#/dishes?q=Котлета' &&
+      JSON.stringify(stays) === JSON.stringify(['Куриный суп — 4 порции']) &&
+      noProducts === true &&
+      last?.kinds === false &&
+      last.periods === 3 &&
+      last.choose === 'Выбрать блюда на неделю' &&
+      last.to.endsWith('/shopping?v=cook'),
+    `${dishHash}; ${JSON.stringify(stays)}; без продуктов: ${noProducts}; ${JSON.stringify(last)}`,
   )
 }
 
@@ -3764,7 +3902,7 @@ async function dataScenario(file) {
   check('копия загрузилась через «Восстановить из копии»', loaded !== null, loaded?.[0] ?? restored.slice(0, 160))
 
   // Маршруты прибавляются вместе с экранами, по этапам.
-  const routes = ['/', '/dishes', '/dishes?v=templates', '/dishes?v=categories', '/dishes?v=cafe', '/settings', '/week', '/week?w=2026-03-09', '/?day=2026-03-10', '/feed', '/help', '/shopping', '/shopping?v=cook']
+  const routes = ['/', '/dishes', '/dishes?v=templates', '/dishes?v=categories', '/dishes?v=cafe', '/settings', '/week', '/week?w=2026-03-09', '/?day=2026-03-10', '/feed', '/help', '/shopping', '/shopping?v=usual', '/shopping?v=cook']
 
   for (const route of routes) {
     await go(route)

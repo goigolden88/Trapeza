@@ -18,7 +18,7 @@ import { kcalNormOn, kcalOutcome } from '../modules/food/kcalNorm.ts'
 import { nameId } from '../modules/food/names.ts'
 import { checkWeek, indexDays, NORM_MIN_WEEKS, normHistory } from '../modules/food/norms.ts'
 import { placeDishes, placesOf, placeVerdict, SKIP, TAKE } from '../modules/food/places.ts'
-import { SHOPPING_MIN_DAYS, shoppingList } from '../modules/food/shopping.ts'
+import { pickedShopping, SHOPPING_MIN_DAYS, shoppingList } from '../modules/food/shopping.ts'
 import { activeSkips, liftedSkips, MAIN_MEALS, skippedKeys } from '../modules/food/skips.ts'
 import { missedMeals } from '../modules/food/usual.ts'
 import { DEMO_DAYS, demo } from './demo.ts'
@@ -139,6 +139,10 @@ describe.each(DAYS)('демо от %s', (day) => {
     expect(cook.hidden).toBeGreaterThan(0)
     const week = weekDishes(data.meals, data.intake, new Map(data.dishes.map((each) => [each.id, each])), day)
     expect(week.map((each) => [each.dish.name, each.portions])).toEqual([['Куриный суп', 4]])
+    // Состав у него есть: «Покупки» в демо открываются на «На выбранное» с продуктами — Р-82.
+    const list = pickedShopping(week)
+    expect(list.leftOut).toEqual([])
+    expect(list.groups.length).toBeGreaterThan(1)
   })
 
   it('«Кафе»: два места, видны «брать», «не брать» и блюдо без оценки — Р-70', () => {
