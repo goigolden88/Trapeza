@@ -1763,6 +1763,7 @@ async function demoScenario() {
   )
 
   await shoppingScenario()
+  await cookScenario()
   await askScenario()
 
   await go('/settings')
@@ -2430,7 +2431,7 @@ async function shoppingScenario() {
   await waitFor(`document.querySelector('.shop-item') !== null`, 'строки списка на «Покупках»')
   const hash = await run('location.hash')
   const shop = await screen()
-  const chips = await run(`[...document.querySelectorAll('.screen-head .chip')].map((el) => [el.textContent.trim(), el.getAttribute('aria-pressed')])`)
+  const chips = await run(`[...document.querySelectorAll('[aria-label="На сколько дней"] .chip')].map((el) => [el.textContent.trim(), el.getAttribute('aria-pressed')])`)
   const layout = await run(`(() => {
     const box = (el) => el.getBoundingClientRect()
     const buttons = [...document.querySelectorAll('.shop-item button, .screen-head .chip')].filter((el) => el.offsetParent !== null)
@@ -2555,6 +2556,100 @@ async function shoppingScenario() {
 }
 
 /**
+ * «Что приготовить» (Р-81) на демо: переключатель на «Покупках», давний плов
+ * с датой и оценкой, рецепт по тапу; «На эту неделю» — с порциями, переживает
+ * перезагрузку; записали плов на «Сегодня» — из списка ушёл сам. Другое блюдо
+ * ставится поиском и убирается кнопкой.
+ */
+async function cookScenario() {
+  const COOK_READY = `document.querySelector('.cook .search') !== null`
+  /** Блюда списка недели: название и порции. */
+  const week = () => run(`[...document.querySelectorAll('.cook__week .cook__row')].map((el) =>
+    el.querySelector('.cook__name').textContent + ': ' + el.querySelector('.cook__count').textContent)`)
+  const rowOfIdea = (name) => `[...document.querySelectorAll('.cook__row')]
+    .find((el) => el.querySelector('.cook__name').textContent === ${JSON.stringify(name)})`
+
+  await go('/shopping')
+  await act(`byText('.shop-views .chip', 'Что приготовить')?.click()`)
+  await waitFor(COOK_READY, '«Что приготовить» на «Покупках»')
+  const hash = await run('location.hash')
+  await run('history.back()')
+  await sleep(700)
+  const back = await run('location.hash')
+  await run('history.forward()')
+  await waitFor(COOK_READY, '«Что приготовить» после «Вперёд»')
+
+  const ideas = await run(`[...document.querySelectorAll('.cook__ideas .cook__row')].map((el) => el.querySelector('.cook__open').innerText.replace(/\\s+/g, ' ').trim())`)
+  const before = await week()
+  await act(`${rowOfIdea('Плов')}?.querySelector('.cook__open').click()`)
+  await sleep(300)
+  const recipe = await run(`document.querySelector('.cook__ideas .cook__recipe')?.textContent ?? ''`)
+  const text = await screen()
+  check(
+    'демо: «Что приготовить» — `?v=cook`, «Назад» — к «Покупкам»; давний плов с датой и оценкой, тап — рецепт; спрятанные названы числом — Р-81',
+    hash === '#/shopping?v=cook' &&
+      back === '#/shopping' &&
+      ideas?.length === 1 &&
+      /^Плов последний раз \d+ [а-я]+( \d{4})? · в 3 днях · ★ 4,5 \(2\)$/.test(ideas[0]) &&
+      recipe.includes('Как готовить') &&
+      JSON.stringify(before) === JSON.stringify(['Куриный суп: 4 порции']) &&
+      /\d+ блюд\S* без состава и рецепта здесь не видн/.test(text.replace(/ /g, ' ')),
+    `${hash} → ${back}; ${JSON.stringify(ideas)}; ${JSON.stringify(before)}; ${line(text, 'без состава и рецепта')}`,
+  )
+
+  await unfold('Есть рецепт, но ещё не ели')
+  const fit = await atWidths([320, 360], fitOf('.shop-views .chip, .cook button, .cook__name, .cook__facts, .cook__count'))
+  check(
+    'на 320 и 360 «Что приготовить» вбок не листается, надписи целиком, кнопки от 44 — Р-81',
+    fit.every(({ seen }) => fits(seen)),
+    JSON.stringify(fit),
+  )
+
+  // Два тапа «+» подряд — обе половины: правка читает базу, а не экран.
+  await act(`${rowOfIdea('Плов')}?.querySelector('.cook__pick').click()`)
+  await waitFor(`document.querySelectorAll('.cook__week .cook__row').length === 2`, 'плов в списке недели')
+  await act(`const plus = document.querySelector('[aria-label="Плов: больше на половину"]'); plus?.click(); plus?.click()`)
+  await sleep(700)
+  await reload(COOK_READY, '«Что приготовить» после перезагрузки')
+  const picked = await week()
+  const left = await run(`document.querySelectorAll('.cook__ideas .cook__row').length`)
+
+  await go('/')
+  await waitFor(TODAY_READY, 'приёмы на «Сегодня» в демо')
+  await tapChip('Плов')
+  await sleep(900)
+  await go('/shopping?v=cook')
+  await waitFor(COOK_READY, '«Что приготовить» после записи плова')
+  const eaten = await week()
+  const empty = await run(`document.querySelector('.cook__ideas .stub')?.textContent.trim() ?? ''`)
+  check(
+    '«На эту неделю»: плов с порциями переживает перезагрузку, записали в еду — ушёл сам; давних больше нет — так и сказано — Р-81',
+    JSON.stringify(picked) === JSON.stringify(['Куриный суп: 4 порции', 'Плов: 2 порции']) &&
+      left === 0 &&
+      JSON.stringify(eaten) === JSON.stringify(['Куриный суп: 4 порции']) &&
+      empty === 'Пока нечего предложить: давних блюд нет',
+    `${JSON.stringify(picked)} → ${JSON.stringify(eaten)}; ${empty}`,
+  )
+
+  await act(`set(document.querySelector('.cook .search'), 'гречк')`)
+  await sleep(400)
+  const found = line(await screen(), 'Найдено')
+  await act(`${rowOfIdea('Гречка')}?.querySelector('.cook__pick').click()`)
+  await waitFor(`document.querySelectorAll('.cook__week .cook__row').length === 2`, 'гречка в списке недели')
+  const searched = await week()
+  await act(`document.querySelector('[aria-label="Убрать: Гречка"]')?.click()`)
+  await waitFor(`document.querySelectorAll('.cook__week .cook__row').length === 1`, 'список недели без гречки')
+  const dropped = await week()
+  check(
+    'своё блюдо — поиском в список недели, «Убрать» — из него — Р-81',
+    found.startsWith('Найдено 1 из ') &&
+      /^Гречка: \d+ порци/.test(searched?.[1] ?? '') &&
+      JSON.stringify(dropped) === JSON.stringify(['Куриный суп: 4 порции']),
+    `${found}; ${JSON.stringify(searched)} → ${JSON.stringify(dropped)}`,
+  )
+}
+
+/**
  * «Спросить ИИ» (Я-50 «FamilyCore») на демо: значок с искрами в шапке
  * «Сегодня» ведёт на `#/ai`; два вопроса «Трапезы» и «Свой вопрос», чипы
  * периода; «Собираю записи…» сменяется размером текста, «Скопировать» активна.
@@ -2603,6 +2698,7 @@ async function helpScenario() {
     `последних ${constant('src/modules/food/usual.ts', 'USUAL_MEALS')} таких приёмов`,
     `с ${constant('src/modules/food/norms.ts', 'NORM_MIN_WEEKS')} недель в счёт`,
     `последние ${constant('src/modules/food/norms.ts', 'NORM_BARS_WEEKS')} недель в счёт`,
+    `за последние ${constant('src/modules/food/cook.ts', 'COOK_GAP_DAYS')} дней с записями — ни разу`,
     `с ${windowHours?.[1]} до ${windowHours?.[2]} по часам устройства`,
   ]
   const missing = expected.filter((part) => !text.includes(part))
@@ -3079,9 +3175,9 @@ async function quietScenario() {
     return { low: links.filter((height) => height < 44).length, ...(${fitOf('.quiet, .quiet p, .quiet a, .meal > .fold__head > *')}) }
   })()`)
   check(
-    'после перерыва «Сегодня» тихое: карточка с «Покупками» и «Кафе», ни «Как обычно?», ни «не записан», ни «Не было»; текущий приём открыт — Р-80',
+    'после перерыва «Сегодня» тихое: карточка с «Что приготовить», «Покупками» и «Кафе», ни «Как обычно?», ни «не записан», ни «Не было»; текущий приём открыт — Р-80, Р-81',
     quiet?.card === 'Начать можно с любого приёма — прошлые дни заполнять не нужно.' &&
-      JSON.stringify(quiet.links) === JSON.stringify([['Покупки', '#/shopping'], ['Кафе', '#/dishes?v=cafe']]) &&
+      JSON.stringify(quiet.links) === JSON.stringify([['Что приготовить', '#/shopping?v=cook'], ['Покупки', '#/shopping'], ['Кафе', '#/dishes?v=cafe']]) &&
       quiet.skips === 0 &&
       quiet.picks === 1 &&
       quiet.asked === false &&
@@ -3668,7 +3764,7 @@ async function dataScenario(file) {
   check('копия загрузилась через «Восстановить из копии»', loaded !== null, loaded?.[0] ?? restored.slice(0, 160))
 
   // Маршруты прибавляются вместе с экранами, по этапам.
-  const routes = ['/', '/dishes', '/dishes?v=templates', '/dishes?v=categories', '/dishes?v=cafe', '/settings', '/week', '/week?w=2026-03-09', '/?day=2026-03-10', '/feed', '/help', '/shopping']
+  const routes = ['/', '/dishes', '/dishes?v=templates', '/dishes?v=categories', '/dishes?v=cafe', '/settings', '/week', '/week?w=2026-03-09', '/?day=2026-03-10', '/feed', '/help', '/shopping', '/shopping?v=cook']
 
   for (const route of routes) {
     await go(route)

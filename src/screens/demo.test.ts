@@ -12,6 +12,7 @@ import {
 import { checkDemo } from '../shared/core/demo.ts'
 import { config } from '../app/config.ts'
 import { planSize, reconcilePlan } from '../modules/food/catalog.ts'
+import { cookIdeas, weekDishes } from '../modules/food/cook.ts'
 import { sumKcal } from '../modules/food/kcal.ts'
 import { kcalNormOn, kcalOutcome } from '../modules/food/kcalNorm.ts'
 import { nameId } from '../modules/food/names.ts'
@@ -129,6 +130,15 @@ describe.each(DAYS)('демо от %s', (day) => {
     expect(list.groups.length).toBeGreaterThan(1)
     expect(list.notAtHome).toBe(1)
     expect(list.missing.length).toBeGreaterThan(0)
+  })
+
+  it('«Что приготовить»: давнее блюдо, блюдо с рецептом, которого не ели, и одно на эту неделю — Р-81', () => {
+    const cook = cookIdeas(data.intake, data.dishes, day)
+    expect(cook.ideas.map((each) => each.dish.name)).toEqual(['Плов'])
+    expect(cook.never.map((each) => each.dish.name)).toEqual(['Лазанья'])
+    expect(cook.hidden).toBeGreaterThan(0)
+    const week = weekDishes(data.meals, data.intake, new Map(data.dishes.map((each) => [each.id, each])), day)
+    expect(week.map((each) => [each.dish.name, each.portions])).toEqual([['Куриный суп', 4]])
   })
 
   it('«Кафе»: два места, видны «брать», «не брать» и блюдо без оценки — Р-70', () => {

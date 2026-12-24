@@ -13,7 +13,7 @@
  */
 
 import { daysBetween, inPeriod, weekStart, type DateStr, type Period } from '../../shared/core/dates.ts'
-import type { Intake, KcalNorm, MainMeals, Meal, Skip } from '../../app/model.ts'
+import type { Intake, MainMeals, Meal, SharedRecord, Skip } from '../../app/model.ts'
 import { MEAL_NAMES, WEEKDAYS_SHORT } from './labels.ts'
 
 /** Приёмы, о которых спрашивают и напоминают: перекус без часов — никогда (Р-29). */
@@ -29,8 +29,8 @@ export const MAIN_MEALS_ID = 'meals:main'
  * удалена или в ней ни одного из трёх — все три: испорченная настройка
  * не должна молча выключить вопросы и напоминания.
  */
-export function readMainMeals(records: readonly (MainMeals | KcalNorm)[]): Meal[] {
-  // Рядом лежит норма калорий (Р-78): различаются по id.
+export function readMainMeals(records: readonly SharedRecord[]): Meal[] {
+  // Рядом лежат норма калорий (Р-78) и блюда на неделю (Р-81): различаются по id.
   const record = records.find((each): each is MainMeals => each.id === MAIN_MEALS_ID && !each.deleted)
   const stored = Array.isArray(record?.meals) ? record.meals : []
   const meals = MAIN_MEALS.filter((meal) => stored.includes(meal))
@@ -42,7 +42,7 @@ export function readMainMeals(records: readonly (MainMeals | KcalNorm)[]): Meal[
  * последний: хотя бы один основной приём остаётся (Р-59).
  */
 export function withMainMeal(
-  records: readonly (MainMeals | KcalNorm)[],
+  records: readonly SharedRecord[],
   meal: Meal,
   on: boolean,
   at: string,

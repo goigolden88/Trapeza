@@ -321,6 +321,10 @@ function QuietCard() {
     <section className="stub block quiet">
       <p>Начать можно с любого приёма — прошлые дни заполнять не нужно.</p>
       <div className="quiet__links">
+        {/* Первой: что приготовить, полезно и без записей (Р-81). */}
+        <Link className="btn" to="/shopping?v=cook">
+          Что приготовить
+        </Link>
         <Link className="btn" to="/shopping">
           Покупки
         </Link>

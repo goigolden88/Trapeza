@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { db } from '../../app/core.ts'
-import type { Intake, KcalNorm, MainMeals, Meal, Skip, SyncedStore } from '../../app/model.ts'
+import type { CookPick, Intake, Meal, SharedRecord, Skip, SyncedStore } from '../../app/model.ts'
 import { nowIso, type DateStr } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
 import { reconcilePlan, type CatalogData, type CatalogPlan } from './catalog.ts'
@@ -15,8 +15,11 @@ export type Food = {
   error: string
   /** Всё с надгробиями: по ним видно, какие id заняты и куда перенесено. */
   data: { [K in keyof CatalogData]: CatalogData[K][number][] } & {
-    /** Основные приёмы — `readMainMeals` (Р-59) — и норма калорий — `kcalNormOn` (Р-78). */
-    meals: (MainMeals | KcalNorm)[]
+    /**
+     * Основные приёмы — `readMainMeals` (Р-59), норма калорий — `kcalNormOn`
+     * (Р-78), блюда на неделю — `weekDishes` (Р-81).
+     */
+    meals: SharedRecord[]
     /** Отметки «Не было»; действующие — `activeSkips` (Р-59). */
     skips: Skip[]
   }
@@ -77,8 +80,8 @@ export function useFood(): Food {
  * Настройки на все устройства — хранилище `meals`: основные приёмы и норма
  * калорий. Для «Настроек»: всю еду им читать незачем. Null — ещё читается.
  */
-export function useSharedSettings(): { records: (MainMeals | KcalNorm)[] | null; error: string } {
-  const [records, setRecords] = useState<(MainMeals | KcalNorm)[] | null>(null)
+export function useSharedSettings(): { records: SharedRecord[] | null; error: string } {
+  const [records, setRecords] = useState<SharedRecord[] | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -126,6 +129,21 @@ export function writeTap(
     return { before, result }
   })
   taps = step.catch(() => undefined)
+  return step
+}
+
+/** Очередь правок «На эту неделю» — по той же причине, что у тапов. */
+let cooks: Promise<unknown> = Promise.resolve()
+
+/**
+ * Правка списка «На эту неделю» (Р-81): `change` получает живые записи `meals`
+ * из базы, а не с экрана, — два быстрых тапа «+» прибавляют дважды.
+ */
+export function writeCook(change: (records: readonly SharedRecord[]) => CookPick[]): Promise<void> {
+  const step = cooks.then(async () => {
+    await db.putMany('meals', change(await db.getAll('meals')))
+  })
+  cooks = step.catch(() => undefined)
   return step
 }
 

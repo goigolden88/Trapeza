@@ -14,7 +14,7 @@
  */
 
 import { isDateStr, plural, type DateStr } from '../../shared/core/dates.ts'
-import type { Dish, Intake, KcalNorm, MainMeals, Meal } from '../../app/model.ts'
+import type { Dish, Intake, KcalNorm, Meal, SharedRecord } from '../../app/model.ts'
 import { formatKcal, intakeKcal, ofRecords, type KcalSum } from './kcal.ts'
 import { MEAL_NAMES } from './labels.ts'
 
@@ -33,8 +33,9 @@ function lawful(value: unknown): boolean {
 }
 
 /** Живая и целая запись нормы. Кривая — из файла или с сервера — как будто её нет. */
-function isKcalNorm(record: MainMeals | KcalNorm): record is KcalNorm {
-  if (record.deleted || !('since' in record)) return false
+function isKcalNorm(record: SharedRecord): record is KcalNorm {
+  // `since` есть и у блюда на неделю (Р-81), `dishId` — только у него.
+  if (record.deleted || !('since' in record) || 'dishId' in record) return false
   const { id, since, min, max } = record
   return (
     typeof since === 'string' &&
@@ -47,7 +48,7 @@ function isKcalNorm(record: MainMeals | KcalNorm): record is KcalNorm {
 }
 
 /** Норма, действующая в этот день. До первой, после снятия — null. */
-export function kcalNormOn(records: readonly (MainMeals | KcalNorm)[], day: DateStr): KcalRules | null {
+export function kcalNormOn(records: readonly SharedRecord[], day: DateStr): KcalRules | null {
   let last: KcalNorm | null = null
   for (const record of records) {
     if (!isKcalNorm(record) || record.since > day) continue

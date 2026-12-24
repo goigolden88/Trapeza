@@ -1,7 +1,7 @@
 /**
  * Демо-данные «Трапезы» (Я-44, Я-45 «FamilyCore»): выдуманные записи каждого
  * хранилища от дня входа в демо — справочник, шаблон приёма, нормы недели,
- * основные приёмы, норма калорий, пять недель еды и пара отметок «Не было». Видно день,
+ * основные приёмы, норма калорий, блюдо на эту неделю, пять недель еды и пара отметок «Не было». Видно день,
  * неделю, месяц и историю норм: «Сладкое» в прошлой неделе не уложилось.
  *
  * Ядро кладёт записи в базу `trapeza-demo` при её создании и не синхронизирует
@@ -20,15 +20,15 @@ import type {
   Category,
   Dish,
   Intake,
-  KcalNorm,
-  MainMeals,
   Meal,
   Norm,
+  SharedRecord,
   Skip,
   StoreRecord,
   SyncedStore,
   Template,
 } from '../app/model.ts'
+import { createCook } from '../modules/food/cook.ts'
 import { createKcalNorm, type KcalRules } from '../modules/food/kcalNorm.ts'
 import { nameId } from '../modules/food/names.ts'
 import { MAIN_MEALS, MAIN_MEALS_ID } from '../modules/food/skips.ts'
@@ -67,7 +67,8 @@ const CATEGORIES: readonly [name: string, group?: string][] = [
 /**
  * Блюда: категория и что известно о порции. «Кефир» — без категории (Р-02), у «Чая» калорий нет.
  * Состав (Р-66) — у домашних блюд; «Пирожок с капустой» — из пекарни: `[]`, не готовится дома;
- * у мясного, сладостей и напитков состава нет — «Покупки» называют их «без состава» (Р-67).
+ * у котлеты, запечённой курицы, сладостей и напитков состава нет — «Покупки» называют их «без состава» (Р-67).
+ * «Лазанью» ещё не ели: у неё один рецепт — на «Что приготовить» она в своём блоке (Р-81).
  */
 const DISHES: readonly [
   name: string,
@@ -145,6 +146,45 @@ const DISHES: readonly [
         { product: 'Морковь', amount: 20, unit: 'g', aisle: 'produce' },
         { product: 'Вермишель', amount: 20, unit: 'g', aisle: 'grocery' },
       ],
+    },
+  ],
+  [
+    'Плов',
+    'Мясное',
+    {
+      portionGrams: 300,
+      kcal100: 150,
+      recipe: [
+        'Порций: 4',
+        'Время: полтора часа',
+        '',
+        'Ингредиенты',
+        '- Рис — 280 г',
+        '- Курица — 400 г',
+        '- Морковь — 200 г',
+        '- Лук — 120 г',
+        '',
+        'Как готовить',
+        '1. Обжарить курицу, добавить лук и морковь.',
+        '2. Всыпать промытый рис, залить водой на палец выше.',
+        '3. Тушить под крышкой сорок минут, не мешая.',
+      ].join('\n'),
+      ingredients: [
+        { product: 'Рис', amount: 70, unit: 'g', aisle: 'grocery' },
+        { product: 'Курица', amount: 100, unit: 'g', aisle: 'meat' },
+        { product: 'Морковь', amount: 50, unit: 'g', aisle: 'produce' },
+        { product: 'Лук', amount: 30, unit: 'g', aisle: 'produce' },
+        { product: 'Соль', aisle: 'grocery' },
+      ],
+    },
+  ],
+  [
+    'Лазанья',
+    'Мясное',
+    {
+      portionGrams: 300,
+      kcal100: 140,
+      recipe: 'Фарш обжарить с томатом, сварить белый соус. Слоями: лист, фарш, соус, сыр. В духовку на сорок минут.',
     },
   ],
   ['Котлета', 'Мясное', { portionGrams: 100, kcal100: 220 }],
@@ -225,6 +265,9 @@ const COMPOT = [1, 4, 8, 12]
  */
 const FISH = [2, 10, 24, 31]
 
+/** Дни с пловом: раз в неделю, а потом две недели его нет — «Что приготовить» его предлагает (Р-81). */
+const PILAF = [15, 22, 29]
+
 /**
  * Меню дня `ago` дней назад. Последние две недели сладкое — выпечка,
  * сладости, компот — почти через день: в любые семь прошлых дней подряд таких
@@ -262,7 +305,9 @@ function menuOf(ago: number): Menu {
           ['Котлета', { rating: 4, place: CANTEEN }],
           ['Салат овощной', { place: CANTEEN }],
         ]
-      : [soup, main, side]
+      : PILAF.includes(ago)
+        ? [soup, ['Плов', ago === 22 ? {} : { rating: ago === 15 ? 5 : 4 }]]
+        : [soup, main, side]
   if (COMPOT.includes(ago)) menu.lunch.push(['Компот'])
 
   // Ужин: рыба в свои дни; день 9 — без ужина, у него отметка.
@@ -351,9 +396,11 @@ export function demo(day: DateStr): DemoData {
     norm('Рыба', ['Рыба'], { minDays: 1 }, 3),
   ]
 
-  const meals: (MainMeals | KcalNorm)[] = [
+  const meals: SharedRecord[] = [
     { id: MAIN_MEALS_ID, updatedAt: catalogAt, meals: [...MAIN_MEALS] },
     createKcalNorm(KCAL_RULES, addDays(day, -CATALOG_AGO), catalogAt),
+    // Выбран вчера вечером: вчерашний обед с ним — до выбора, и блюдо ещё в списке недели (Р-81).
+    createCook(dishId('Куриный суп'), 4, stamp(addDays(day, -1), '20:00')),
   ]
 
   const intake: Intake[] = []

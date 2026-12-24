@@ -22,7 +22,7 @@ export const deletedRows: DeletedRows<StoreRecord> = {
   norms: (each) => `Норма: ${each.name}`,
   intake: (each, data) =>
     `${MEAL_NAMES[each.meal]}, ${formatDateLoose(each.date)}: ${data.dishes.find((dish) => dish.id === each.dishId)?.name ?? MISSING_DISH}`,
-  // Настройка и отметки «Не было»: снимаются и ставятся одним тапом, часто — сами.
+  // Настройки, блюда на неделю и отметки «Не было»: снимаются и ставятся одним тапом, часто — сами.
   meals: null,
   skips: null,
 }

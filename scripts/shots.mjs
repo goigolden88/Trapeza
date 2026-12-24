@@ -321,6 +321,33 @@ const SCREENS = [
       ],
     ],
   },
+  {
+    // «Что приготовить» (Р-81): список недели, давний плов с раскрытым рецептом, лазанья — в блоке «ещё не ели».
+    name: 'shopping-cook',
+    route: '/shopping?v=cook',
+    title: 'Покупки',
+    ready: `${exists('.cook__week')} && ${exists('.cook__ideas .cook__row')}`,
+    steps: [[tap('.cook__ideas .cook__open', 'Плов'), exists('.cook__recipe')]],
+  },
+  {
+    // Плов выбран, а блюдо ищут поиском: в найденном — и выбранное, и без состава.
+    name: 'shopping-cook-search',
+    route: '/shopping?v=cook',
+    title: 'Покупки',
+    ready: `${exists('.cook__week')} && ${exists('.cook__ideas .cook__row')}`,
+    steps: [
+      [tap('.cook__ideas .cook__pick'), `document.querySelectorAll('.cook__week .cook__row').length === 2`],
+      [
+        () =>
+          run(`(() => {
+            const input = document.querySelector('.cook .search')
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'к')
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+          })()`),
+        `${exists('.cook__picked')} && !${exists('.cook__ideas')}`,
+      ],
+    ],
+  },
   { name: 'feed', route: '/feed', title: 'Лента', ready: exists('.feed__row') },
   { name: 'settings', route: '/settings', title: 'Настройки', ready: exists('.fold__btn') },
   {
@@ -567,8 +594,8 @@ const MEASURE = `(() => {
     if (box.height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - box.height) })
   }
 
-  // Блок «Калории», «Заполнить с ИИ», «Как обычно?» и карточка после перерыва: кнопки, поля и ссылки — под палец.
-  for (const el of root.querySelectorAll('.kcal a, .kcal button, .kcal input, .import button, .import textarea, .usual__row button, .usual__all, .quiet a')) {
+  // Блок «Калории», «Заполнить с ИИ», «Как обычно?», карточка после перерыва и «Что приготовить»: кнопки, поля и ссылки — под палец.
+  for (const el of root.querySelectorAll('.kcal a, .kcal button, .kcal input, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .cook button, .cook input, .cook__fill')) {
     const { height } = el.getBoundingClientRect()
     if (visible(el) && height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - height) })
   }
