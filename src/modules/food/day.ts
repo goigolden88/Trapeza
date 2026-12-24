@@ -49,7 +49,7 @@ export function clearMeal(intake: readonly Intake[], day: DateStr, meal: Meal): 
 export function tapDish(
   records: readonly Intake[],
   dishId: string,
-  make: () => Pick<Intake, 'id' | 'updatedAt' | 'date' | 'meal'>,
+  make: () => Pick<Intake, 'id' | 'updatedAt' | 'date' | 'meal' | 'place'>,
 ): { record: Intake; added: boolean } | { blocked: Intake } {
   const same = records.find((record) => !record.deleted && record.dishId === dishId)
   if (!same) return { record: { ...make(), dishId }, added: true }

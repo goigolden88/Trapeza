@@ -112,7 +112,7 @@ function ViewToggle({ view, onChange }: { view: View; onChange: (view: View) => 
  *
  * Четыре вкладки (Р-64, Р-70): «Блюда» — справочник читается как оглавление,
  * когда в нём одно — блюда; шаблоны и правка категорий нужны редко и стоят на
- * своих вкладках; «Кафе» — места и что в них брать, `Cafe.tsx`. Вкладка —
+ * своих вкладках; «Кафе» — места, что в них брать и запись на месте (Р-84), `Cafe.tsx`. Вкладка —
  * `?v=` в адресе: «Назад» и обновление её держат.
  *
  * Блюда — по категориям, свёрнутыми блоками, категории — под заголовками
@@ -177,7 +177,7 @@ export function Dishes() {
         </>
       )}
 
-      {food.status === 'ready' && view === 'cafe' && <Cafe intake={data.intake} dishes={data.dishes} />}
+      {food.status === 'ready' && view === 'cafe' && <Cafe data={data} save={save} />}
 
       {food.status === 'ready' && view === 'dishes' && (
         <>

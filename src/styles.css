@@ -471,6 +471,64 @@
   font-size: 14px;
 }
 
+/* «Другое место» (Р-84): поле и кнопка в ряд, на узком — кнопка под полем. */
+.cafe__other {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.cafe__other .field {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.cafe__other input {
+  width: 100%;
+  min-width: 0;
+}
+
+/* «Записать здесь» (Р-84): кнопки приёма и блюд — под палец, длинное название
+   переносится по словам. */
+.cafe-here__back {
+  min-height: 44px;
+}
+
+.cafe-here__name {
+  margin: 0 0 0.75rem;
+  font-size: 1.125rem;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+
+.cafe-here .chips {
+  margin-bottom: 0.75rem;
+}
+
+.cafe-here .chip {
+  min-height: 44px;
+  max-width: 100%;
+  border-radius: 22px;
+  text-align: left;
+  overflow-wrap: break-word;
+}
+
+/* Что записано и звёзды — под кнопками, отдельно от них. */
+.cafe-here__last {
+  margin: 0;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+  overflow-wrap: break-word;
+}
+
+.cafe-here__last p {
+  margin: 0 0 0.5rem;
+}
+
 /* «Удалить» и выбор, куда перенести блоки, — отдельной строкой под кнопками. */
 .cat__remove {
   display: flex;
@@ -908,10 +966,12 @@ span.plan-item__text {
   font-weight: 600;
 }
 
-/* «Завести и записать» (Р-36): под «Найдено 0 из N», название запроса
-   переносится, а не режется. */
+/* «Завести и записать» (Р-36, Р-84): под найденным, с отступом от его кнопок;
+   название запроса переносится, а не режется. */
 .pick__new {
-  margin: 0 0 8px;
+  margin: 12px 0 8px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   text-align: left;
   white-space: normal;
 }

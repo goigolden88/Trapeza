@@ -7,6 +7,7 @@ import {
   dishRatingShort,
   RATING_MAX,
   RATING_STARS,
+  rateRecord,
   ratingOf,
   ratingText,
   tapStar,
@@ -46,6 +47,15 @@ describe('оценка записи — Р-65', () => {
     expect(tapStar(3, 4)).toBe(4)
     expect(tapStar(4, 2)).toBe(2)
     expect(tapStar(3, 3)).toBeUndefined()
+  })
+
+  it('тап по звезде у записи — Р-84: ставит, меняет, снимает; прочие поля на месте', () => {
+    const record = eaten(coffee.id, { place: 'Бар', portions: 2 })
+    const rated = rateRecord(record, 4)
+    expect(rated).toEqual({ ...record, rating: 4 })
+    expect(rateRecord(rated, 5)).toEqual({ ...record, rating: 5 })
+    expect('rating' in rateRecord(rated, 4)).toBe(false)
+    expect(rateRecord({ ...record, rating: 9 }, 1)).toEqual({ ...record, rating: 1 })
   })
 
   it('в строке записи: «★4»; нет или кривая — пусто', () => {

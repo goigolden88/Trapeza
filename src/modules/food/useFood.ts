@@ -5,6 +5,8 @@ import { nowIso, type DateStr } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
 import { reconcilePlan, type CatalogData, type CatalogPlan } from './catalog.ts'
 import { dayMeals, tapDish } from './day.ts'
+import { tapDishAt } from './places.ts'
+import { rateRecord } from './rating.ts'
 import { liftedSkips } from './skips.ts'
 
 /** Хранилища еды — все синхронизируемые. */
@@ -115,18 +117,38 @@ let taps: Promise<unknown> = Promise.resolve()
  *
  * `before` — живые записи дня до тапа: по ним видно, какие нормы он задел.
  * Сбой уходит тому, кто тапнул, а очередь идёт дальше.
+ *
+ * `place` — запись начата с места, на «Кафе» (`tapDishAt`, Р-84); на «Сегодня»
+ * его нет, и место там не спрашивается.
  */
 export function writeTap(
   date: DateStr,
   meal: Meal,
   dishId: string,
+  place?: string,
 ): Promise<{ before: Intake[]; result: ReturnType<typeof tapDish> }> {
   const step = taps.then(async () => {
     const before = await db.getByIndex('intake', 'date', { from: date, to: date })
     // Порядок — как на экране, по id: порция прибавляется к первой из двойников (Р-20).
-    const result = tapDish(dayMeals(before, date)[meal], dishId, () => ({ id: ulid(), updatedAt: nowIso(), date, meal }))
+    const records = dayMeals(before, date)[meal]
+    const make = () => ({ id: ulid(), updatedAt: nowIso(), date, meal })
+    const result = place === undefined ? tapDish(records, dishId, make) : tapDishAt(records, dishId, place, make)
     if ('record' in result) await db.put('intake', result.record)
     return { before, result }
+  })
+  taps = step.catch(() => undefined)
+  return step
+}
+
+/**
+ * Тап по звезде под записанным на «Кафе» (Р-84) — в той же очереди, что тапы
+ * по блюдам: порция и оценка пишут одну запись, и позже пришедшее не стирает
+ * прежнего. Записи уже нет — ничего.
+ */
+export function writeStar(id: string, star: number): Promise<void> {
+  const step = taps.then(async () => {
+    const record = await db.get('intake', id)
+    if (record && !record.deleted) await db.put('intake', rateRecord(record, star))
   })
   taps = step.catch(() => undefined)
   return step

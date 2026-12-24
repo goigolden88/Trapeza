@@ -3,6 +3,7 @@ import type { Dish, Intake } from '../../app/model.ts'
 import { tapDish } from './day.ts'
 import {
   PLACE_HINTS,
+  placeButtons,
   placeDishes,
   placeDishText,
   placeHints,
@@ -11,6 +12,7 @@ import {
   placeSummary,
   placeText,
   placeVerdict,
+  tapDishAt,
   type Place,
 } from './places.ts'
 import { dishRatings } from './rating.ts'
@@ -204,6 +206,59 @@ describe('блюда места — Р-70', () => {
       ['Блюдо удалено', '★ 2,0 — по 1 записи из 1'],
       ['Блюдо удалено', 'без оценки · 1 запись'],
     ])
+  })
+})
+
+describe('запись с места — Р-84', () => {
+  const make = () => ({ id: 'new', updatedAt: at, date: '2026-03-02', meal: 'breakfast' as const })
+  const fresh = { record: { ...make(), dishId: coffee.id, place: HOME }, added: true }
+
+  it('блюда в приёме нет — новая запись с местом, лишние пробелы убраны', () => {
+    expect(tapDishAt([eaten(pie.id, { place: HOME })], coffee.id, ` ${HOME.replace(' ', '  ')} `, make)).toEqual(fresh)
+  })
+
+  it('то же блюдо в том же месте — порция; регистр, «ё» и пробелы не в счёт; оценка на месте', () => {
+    const there = eaten(coffee.id, { place: 'Ёлка у дома', rating: 4 })
+    expect(tapDishAt([there], coffee.id, 'ЕЛКА  у дома', make)).toEqual({ record: { ...there, portions: 2 }, added: false })
+  })
+
+  it('то же блюдо без места — новая запись, прежняя не трогается', () => {
+    expect(tapDishAt([eaten(coffee.id), eaten(coffee.id, { place: odd(7) })], coffee.id, HOME, make)).toEqual(fresh)
+  })
+
+  it('то же блюдо в другом месте — новая запись; своя среди чужих находится', () => {
+    const canteen = eaten(coffee.id, { place: CANTEEN })
+    expect(tapDishAt([canteen], coffee.id, HOME, make)).toEqual(fresh)
+    const there = eaten(coffee.id, { place: HOME, portions: 2 })
+    expect(tapDishAt([canteen, there], coffee.id, HOME, make)).toEqual({ record: { ...there, portions: 3 }, added: false })
+  })
+
+  it('запись этого места в граммах порцией не прибавляется; граммы дома — не помеха', () => {
+    const weighed = eaten(coffee.id, { place: HOME, grams: 200 })
+    expect(tapDishAt([weighed], coffee.id, HOME, make)).toEqual({ blocked: weighed })
+    expect(tapDishAt([eaten(coffee.id, { grams: 200 })], coffee.id, HOME, make)).toEqual(fresh)
+  })
+
+  it('кнопки: лучшие первыми, архивного и удалённого нет; места ещё нет — пусто', () => {
+    const tea: Dish = { id: 'dish:чай', updatedAt: at, name: 'Чай', archived: true }
+    const gone: Dish = { id: 'dish:суши', updatedAt: at, name: 'Суши', deleted: true }
+    const place = only([
+      eaten(borsch.id, { place: HOME }),
+      eaten(coffee.id, { place: HOME, rating: 3 }),
+      eaten(tea.id, { place: HOME, rating: 5 }),
+      eaten(gone.id, { place: HOME, rating: 5 }),
+      eaten(pie.id, { place: HOME, rating: 5 }),
+    ])
+    expect(placeButtons(place, [...dishes, tea, gone]).map((dish) => dish.name)).toEqual(['Пирог', 'Кофе', 'Борщ'])
+    expect(placeButtons(undefined, dishes)).toEqual([])
+  })
+
+  it('кнопки не прыгают: порядок — с открытия экрана, записанное впервые — в конце, по очереди', () => {
+    const before = [eaten(coffee.id, { place: HOME, rating: 3 })]
+    const shown = placeButtons(only(before), dishes).map((dish) => dish.id)
+    const after = only([...before, eaten(pie.id, { place: HOME }), eaten(borsch.id, { place: HOME, rating: 5 })])
+    expect(placeButtons(after, dishes, shown).map((dish) => dish.name)).toEqual(['Кофе', 'Пирог', 'Борщ'])
+    expect(placeButtons(after, dishes).map((dish) => dish.name)).toEqual(['Борщ', 'Кофе', 'Пирог'])
   })
 })
 
