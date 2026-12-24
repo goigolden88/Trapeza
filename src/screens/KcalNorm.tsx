@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { db } from '../app/core.ts'
-import type { Dish, Intake, Meal } from '../app/model.ts'
+import type { Dish, Intake } from '../app/model.ts'
 import { nowIso, today, type DateStr } from '../shared/core/dates.ts'
-import { KCAL_FIELD_NAMES, kcalGap, readKcal, sumKcal, type KcalField } from '../modules/food/kcal.ts'
+import { KCAL_FIELD_NAMES, kcalGap, readKcal, type KcalField } from '../modules/food/kcal.ts'
+import { kcalJudge, kcalSpanRule, kcalSpanText, type KcalSpan } from '../modules/food/kcalDays.ts'
 import {
   createKcalNorm,
   kcalBasisText,
@@ -18,8 +19,6 @@ import {
   type KcalInput,
   type KcalRules,
 } from '../modules/food/kcalNorm.ts'
-import { missedMeals } from '../modules/food/usual.ts'
-import { skippedKeys } from '../modules/food/skips.ts'
 import { useSharedSettings, type Food } from '../modules/food/useFood.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { useOnce } from '../shared/ui/once.ts'
@@ -46,7 +45,6 @@ export function KcalBlock({
   records,
   data,
   dishes,
-  mains,
 }: {
   day: DateStr
   today: DateStr
@@ -56,12 +54,11 @@ export function KcalBlock({
   records: Intake[]
   data: Food['data']
   dishes: ReadonlyMap<string, Dish>
-  mains: readonly Meal[]
 }) {
-  const past = day < today
-  const sum = sumKcal(records, dishes)
-  const missed = past ? missedMeals(records, day, mains, skippedKeys(data.skips, data.intake)) : []
-  const state = kcalStateText(rules, { sum, missed, past })
+  // Тот же судья, что у «Недели», среза и текста для ИИ (Р-83).
+  const judged = kcalJudge(data, dishes, today)(day).day
+  const { sum, past } = judged
+  const state = kcalStateText(rules, judged)
   const basis = kcalBasisText(sum)
   const unknown = kcalUnknown(records, dishes)
 
@@ -152,19 +149,22 @@ function KcalGap({ dish, field }: { dish: Dish; field: KcalField }) {
   )
 }
 
-/**
- * Кнопка и форма нормы на своём месте: в блоке, в «Итоге дня» и в «Настройках».
- * `offer` — только предложить: норма уже есть — кнопки нет, она в блоке.
- */
-export function KcalNormEditor({ records, offer = false }: { records: Records; offer?: boolean }) {
+/** Форма нормы по тапу: открыта — `form`, сохранена — `saved`. Кнопка — своя у каждого места. */
+function useNormForm(records: Records) {
   const now = useToday()
   const [open, setOpen] = useState(false)
   /** Что записано: норма действует с сегодняшнего дня, и на прошлом дне иначе не видно ничего. */
   const [saved, setSaved] = useState('')
   const current = kcalNormOn(records, now)
 
-  if (open) {
-    return (
+  return {
+    current,
+    show: () => {
+      setSaved('')
+      setOpen(true)
+    },
+    saved: saved && <p className="kcal__saved muted">{saved}</p>,
+    form: open && (
       <KcalNormForm
         current={current}
         onCancel={() => setOpen(false)}
@@ -174,25 +174,45 @@ export function KcalNormEditor({ records, offer = false }: { records: Records; o
           setOpen(false)
         }}
       />
-    )
+    ),
   }
+}
+
+/**
+ * Кнопка и форма нормы на своём месте: в блоке, в «Итоге дня» и в «Настройках».
+ * `offer` — только предложить: норма уже есть — кнопки нет, она в блоке.
+ */
+export function KcalNormEditor({ records, offer = false }: { records: Records; offer?: boolean }) {
+  const { current, show, saved, form } = useNormForm(records)
+  if (form) return form
 
   return (
     <>
-      {saved && <p className="kcal__saved muted">{saved}</p>}
+      {saved}
       {!(offer && current) && (
-        <button
-          type="button"
-          className="link-btn meal__save"
-          onClick={() => {
-            setSaved('')
-            setOpen(true)
-          }}
-        >
+        <button type="button" className="link-btn meal__save" onClick={show}>
           {current ? 'Поменять норму калорий' : 'Поставить норму калорий'}
         </button>
       )}
     </>
+  )
+}
+
+/** Первая строка «Норм» на «Неделе» (Р-83): сколько дней в норме и правило; тап — форма. */
+export function KcalNormRow({ span, records }: { span: KcalSpan; records: Records }) {
+  const { show, saved, form } = useNormForm(records)
+  if (form) return <li>{form}</li>
+
+  return (
+    <li className="norm norm--kcal">
+      <div className="norm__head">
+        <button type="button" className="plain-btn tblock__main" aria-label="Поправить норму калорий" onClick={show}>
+          Калории: {kcalSpanText(span)}
+        </button>
+      </div>
+      <p className="muted">{kcalSpanRule(span)}</p>
+      {saved}
+    </li>
   )
 }
 

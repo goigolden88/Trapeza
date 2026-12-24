@@ -226,7 +226,15 @@ const SCREENS = [
       [tap('.fold__btn', 'Норма калорий'), `[...document.querySelectorAll('.link-btn')].some((el) => /норму калорий/.test(el.textContent))`],
     ],
   },
-  { name: 'week', route: '/week', title: 'Неделя', ready: exists('.norm') },
+  { name: 'week', route: '/week', title: 'Неделя', ready: exists('.norm--kcal') },
+  {
+    // Норма калорий правится с «Недели» (Р-83): тап по первой строке «Норм».
+    name: 'week-kcal-form',
+    route: '/week',
+    title: 'Неделя',
+    ready: exists('.norm--kcal'),
+    steps: [[tap('.norm--kcal button', 'Калории'), `${fieldFits('kcal-min')} && ${fieldFits('kcal-max')}`]],
+  },
   { name: 'month', route: `/week?m=${MONTH}`, title: 'Месяц', ready: exists('.norm') },
   { name: 'dishes', route: '/dishes', title: 'Блюда', ready: exists('.dish-group') },
   {
@@ -620,8 +628,8 @@ const MEASURE = `(() => {
     if (box.height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - box.height) })
   }
 
-  // Блок «Калории», «Заполнить с ИИ», «Как обычно?», карточка после перерыва, «Покупки» на выбранное и «Что приготовить»: кнопки, поля и ссылки — под палец.
-  for (const el of root.querySelectorAll('.kcal a, .kcal button, .kcal input, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose,.cook button, .cook input, .cook__fill')) {
+  // Блок «Калории», норма и дни калорий на «Неделе», «Заполнить с ИИ», «Как обычно?», карточка после перерыва, «Покупки» на выбранное и «Что приготовить»: кнопки, поля и ссылки — под палец.
+  for (const el of root.querySelectorAll('.kcal a, .kcal button, .kcal input, .norm--kcal button, .week-kcal a, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose,.cook button, .cook input, .cook__fill')) {
     const { height } = el.getBoundingClientRect()
     if (visible(el) && height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - height) })
   }

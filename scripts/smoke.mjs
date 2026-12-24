@@ -1627,6 +1627,31 @@ async function kcalScenario() {
   await go(`/?day=${await daysAgo(1)}`)
   check('вчерашний день — без нормы: она действует с сегодняшнего — Р-78', (await run(`document.querySelector('.kcal') === null`)) === true)
 
+  // ─ «Неделя» (Р-83): норма — с сегодня, 9 000 не набрано — ясных дней нет; число дня — то же.
+  await go('/week')
+  await unfold('Нормы')
+  await unfold('Калории')
+  const weekRow = await run(`document.querySelector('.norm--kcal')?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`)
+  const weekDays = await run(`[...document.querySelectorAll('.week-kcal a')].map((el) => [el.textContent.replace(/\\s/g, ' ').trim(), el.getAttribute('href')])`)
+  const todayRow = weekDays?.at(-1) ?? ['', '']
+  const weekFit = await atWidths([320, 360], fitOf('.norm--kcal, .norm--kcal button, .norm--kcal p, .week-kcal, .week-kcal a'))
+  await act(`document.querySelector('.norm--kcal button')?.click()`)
+  await sleep(300)
+  const weekForm = await run(`document.querySelector('[name="kcal-min"]')?.value ?? ''`)
+  check(
+    '«Неделя»: «Калории» первой в «Нормах» с правилом, тап — форма; дни строками до сегодня, число — как на «Сегодня», тап ведёт в день — Р-83',
+    weekRow === 'Калории: ясных дней нет · 1 не ясен не меньше 9 000 ккал в день' &&
+      new RegExp(`^(пн|вт|ср|чт|пт|сб|вс) ${/^· ([\d ]+) из/.exec(number)?.[1]} ккал — ещё `).test(todayRow[0]) &&
+      todayRow[1] === `#/?day=${await daysAgo(0)}` &&
+      weekForm === '9000',
+    `«${weekRow}»; ${JSON.stringify(weekDays)}; в поле «${weekForm}»`,
+  )
+  check(
+    '«Неделя» с нормой калорий на 320 и 360: всё на месте, касания от 44, вбок не листается — Р-83',
+    weekFit.every(({ seen }) => fits(seen)),
+    JSON.stringify(weekFit),
+  )
+
   await go('/')
   await act(`byText('button', 'Поменять норму калорий')?.click()`)
   await sleep(400)
@@ -1649,6 +1674,12 @@ async function kcalScenario() {
     '«Снять норму» — блока на «Сегодня» больше нет — Р-78',
     (await run(`document.querySelector('.kcal') === null`)) === true,
     await summaryOf('Калории'),
+  )
+  await go('/week')
+  await unfoldAll()
+  check(
+    'нормы ни в одном дне недели не было — о ней на «Неделе» ни строки — Р-83',
+    (await run(`document.querySelector('.norm--kcal, .week-kcal') === null && document.querySelector('.fold') !== null`)) === true,
   )
 }
 
@@ -2789,8 +2820,9 @@ async function pickedScenario() {
 
 /**
  * «Спросить ИИ» (Я-50 «FamilyCore») на демо: значок с искрами в шапке
- * «Сегодня» ведёт на `#/ai`; два вопроса «Трапезы» и «Свой вопрос», чипы
+ * «Сегодня» ведёт на `#/ai`; три вопроса «Трапезы» и «Свой вопрос», чипы
  * периода; «Собираю записи…» сменяется размером текста, «Скопировать» активна.
+ * «Что изменилось» за 7 дней: в тексте — вопрос и таблица недель (Р-83).
  */
 async function askScenario() {
   await go('/')
@@ -2805,13 +2837,32 @@ async function askScenario() {
   const spans = chips?.filter(([group]) => group === 'Период').map(([, label]) => label) ?? []
   check(
     'демо: значок «Спросить ИИ» ведёт на #/ai — вопросы «Трапезы», чипы периода, размер текста, «Скопировать» активна — Я-50 «FamilyCore»',
-    JSON.stringify(questions) === JSON.stringify(['Покупки на неделю', 'Разбор питания', 'Свой вопрос']) &&
+    JSON.stringify(questions) === JSON.stringify(['Покупки на неделю', 'Разбор питания', 'Что изменилось', 'Свой вопрос']) &&
       JSON.stringify(spans) === JSON.stringify(['7 дней', 'Месяц', 'Квартал']) &&
       !chips?.some(([group]) => group === 'Разделы') &&
       !has(ask, 'Собираю записи') &&
       /знак/.test(ask) &&
       copy === false,
     `${JSON.stringify(questions)}; ${JSON.stringify(spans)}; ${line(ask, 'знак')}; «Скопировать» неактивна: ${copy}`,
+  )
+
+  // Демо — пять недель до сегодня: за 7 дней таблица — вся история, а дни — только периода.
+  await act(`[...document.querySelectorAll('.chips[aria-label="Вопрос"] .chip')].find((el) => el.textContent.trim() === 'Что изменилось')?.click()`)
+  await sleep(300)
+  await unfold('Показать текст')
+  const text = await run(`document.querySelector('pre.prompt')?.textContent.replace(/\\u00A0/g, ' ') ?? ''`)
+  const weeks = text.split('\n').filter((each) => /^\| \d/.test(each))
+  const dayLines = text.split('\n').filter((each) => /^- \d\d\.\d\d, /.test(each))
+  check(
+    'демо: «Что изменилось» за 7 дней — недели таблицей шире периода, дни в норме калорий, у дней — калории с основанием — Р-83',
+    text.startsWith('Сравни недели') &&
+      weeks.length >= 5 &&
+      weeks.at(-1).includes(', идёт') &&
+      weeks.some((each) => / \| в норме \d /.test(each)) &&
+      text.includes('таблица шире выбранного периода') &&
+      dayLines.length === 7 &&
+      dayLines.every((each) => /ккал по \d+ из \d+ запис/.test(each)),
+    `недель ${weeks.length}, дней ${dayLines.length}; ${weeks.at(-2)}; ${dayLines[0]}`,
   )
 }
 
@@ -2907,13 +2958,15 @@ async function markdownScenario() {
   const note = await screen()
   const all = mdFile()
   const lines = all.text.split('\n')
-  const at = lines.indexOf('- 21.02, сб — 3 порции')
+  const at = lines.indexOf('- 21.02, сб — 3 порции · 80 ккал по 1 из 2 записей')
   check(
-    'markdown файлом: шапка «Трапезы», месяцы, день с порциями, приёмы подпунктами; разделов на выбор нет — Р-34',
+    'markdown файлом: шапка «Трапезы», недели таблицей, месяцы, день с порциями и калориями, приёмы подпунктами; разделов на выбор нет — Р-34, Р-83',
     has(note, 'Markdown сохранён') &&
       all.text.startsWith('# Трапеза\n') &&
       all.text.includes('\n## Еда\n') &&
       all.text.includes('\n### Февраль 2026\n') &&
+      all.text.indexOf('\n### По неделям\n') < all.text.indexOf('\n### Февраль 2026\n') &&
+      lines.some((each) => each.startsWith('| 16–22 февраля 2026 | 7 из 7 | 80 ккал по ')) &&
       at > 0 &&
       lines[at + 1] === '  - Обед: Торт ×2, Кисель' &&
       !all.text.includes('Период:') &&

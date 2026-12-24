@@ -10,23 +10,38 @@
  */
 
 import {
+  addDays,
   formatDate,
+  formatPeriod,
   inPeriod,
   isDateStr,
   monthPeriod,
   plural,
+  weekPeriod,
   weekStart,
   daysBetween,
   type DateStr,
   type Period,
 } from '../../shared/core/dates.ts'
 import { escapeMarkdown as md, feedHeading, type FeedItem } from '../../shared/core/feed.ts'
-import type { Category, Dish, Intake, Meal } from '../../app/model.ts'
+import type { Category, Dish, Intake, Meal, StoreRecord } from '../../app/model.ts'
 import { kcalText, sumKcal } from './kcal.ts'
-import { FORMS, formatNumber, MEAL_NAMES, MEALS, portions, WEEKDAYS_SHORT } from './labels.ts'
+import { kcalJudge, kcalSpan, kcalSpanRule, kcalSpanText } from './kcalDays.ts'
+import {
+  FORMS,
+  formatNumber,
+  MEAL_NAMES,
+  MEALS,
+  normCheckText,
+  normRuleText,
+  portions,
+  WEEKDAYS_SHORT,
+} from './labels.ts'
+import { activeNorms, checkWeek, indexDays } from './norms.ts'
 import { placeOf } from './places.ts'
 import { ratingText } from './rating.ts'
 import { recordPortions, summarize } from './summary.ts'
+import { weekSummary } from './week.ts'
 
 /** Имя блюда записи; блюда нет вовсе — так и сказано. Надгробие — своим последним именем. */
 export const MISSING_DISH = 'блюдо удалено'
@@ -144,7 +159,7 @@ function recordText(record: Intake, dishes: ReadonlyMap<string, Dish>): string {
 
 function dayLines(head: string, records: readonly Intake[], dishes: ReadonlyMap<string, Dish>): string[] {
   return [
-    `- ${head} — ${portions(portionsOf(records, dishes))}`,
+    `- ${head} — ${dayDetail(records, dishes)}`,
     ...mealsOf(records).map(
       ([meal, list]) => `  - ${MEAL_NAMES[meal]}: ${list.map((record) => recordText(record, dishes)).join(', ')}`,
     ),
@@ -162,25 +177,110 @@ function monthLine(days: number, records: readonly Intake[], dishes: ReadonlyMap
   ].join(' · ')
 }
 
+/** Из чего собирается выгрузка: записи, справочники и всё, по чему судятся нормы. */
+export type MarkdownData = {
+  readonly [S in 'intake' | 'dishes' | 'categories' | 'norms' | 'meals' | 'skips']: readonly StoreRecord[S][]
+}
+
+/** Сколько последних недель в таблице, даже если период короче: за «7 дней» сравнивать не с чем (Р-83). */
+export const COMPARE_WEEKS = 8
+
 /**
- * Раздел выгрузки — дневником: месяц с итогом и основанием, под ним день
- * строкой с порциями и приёмы подпунктами. Месяцы от старых к новым; записи
- * с кривой датой — в конце. Заголовок раздела ставит реестр.
+ * Понедельники недель таблицы: все, что задел период, но не меньше
+ * `COMPARE_WEEKS` последних до его конца. Не раньше недели первой записи
+ * и не позже идущей. Записей нет — пусто.
+ */
+function comparedWeeks(first: DateStr | null, period: Period | null, today: DateStr): DateStr[] {
+  if (first === null) return []
+  const last = weekStart(period !== null && period.to < today ? period.to : today)
+  const recent = addDays(last, -7 * (COMPARE_WEEKS - 1))
+  const wanted = period === null || weekStart(period.from) > recent ? recent : weekStart(period.from)
+  const start = period === null || wanted < weekStart(first) ? weekStart(first) : wanted
+  const weeks: DateStr[] = []
+  for (let monday = start; monday <= last; monday = addDays(monday, 7)) weeks.push(monday)
+  return weeks
+}
+
+/**
+ * Раздел «По неделям» (Р-83) — таблицей: дни учёта, ккал в день учёта, дни
+ * в норме калорий и недельные нормы. Числа — тех же функций, что экран
+ * «Неделя» и срез. Норма калорий не действовала ни в одной неделе — столбца
+ * нет. Сравнивать нечего — пусто.
+ */
+function weeksMarkdown(
+  data: MarkdownData,
+  dishes: ReadonlyMap<string, Dish>,
+  period: Period | null,
+  today: DateStr,
+): string[] {
+  const index = indexDays(data.intake, dishes)
+  const mondays = comparedWeeks(index.first, period, today)
+  const first = mondays[0]
+  const last = mondays[mondays.length - 1]
+  if (first === undefined || last === undefined) return []
+
+  const judge = kcalJudge(data, dishes, today)
+  const norms = activeNorms(data.norms)
+  const weeks = mondays.map((monday) => {
+    const week = weekSummary(data.intake, dishes, data.categories, monday, today)
+    return { monday, week, kcal: kcalSpan(judge, week.period, today) }
+  })
+  const withKcal = weeks.some(({ week, kcal }) => week.records > 0 && kcal !== null)
+
+  const row = (cells: string[]) => `| ${cells.join(' | ')} |`
+  const head = [
+    'Неделя',
+    'Дни учёта',
+    'Ккал в день учёта',
+    ...(withKcal ? ['Дни в норме калорий'] : []),
+    ...norms.map((norm) => `${md(norm.name)}: ${normRuleText(norm)}`),
+  ]
+  const rows = weeks.map(({ monday, week, kcal }) => {
+    const name = `${formatPeriod(week.period)}${week.period.to >= today ? ', идёт' : ''}`
+    if (week.records === 0) return [name, 'записей нет', ...head.slice(2).map(() => '—')]
+    return [
+      name,
+      `${week.logged} из ${week.elapsed}`,
+      kcalText({ ...week.kcal, kcal: week.kcal.kcal / week.logged }),
+      ...(withKcal ? [kcal === null ? 'нормы не было' : `${kcalSpanText(kcal)} (${kcalSpanRule(kcal)})`] : []),
+      ...norms.map((norm) => normCheckText(norm, checkWeek(norm, index, monday, today))),
+    ]
+  })
+
+  const wider = period !== null && (first < period.from || weekPeriod(last).to > period.to)
+  return [
+    '### По неделям',
+    '',
+    `Недели — целиком, с понедельника по воскресенье${wider ? '; таблица шире выбранного периода, чтобы было с чем сравнить' : ''}.${
+      withKcal ? ' «Не ясны» — дни, где калории известны не у всех записей, основной приём не записан или день не закончился.' : ''
+    }`,
+    '',
+    row(head),
+    row(head.map(() => '---')),
+    ...rows.map(row),
+  ]
+}
+
+/**
+ * Раздел выгрузки — дневником: недели таблицей (Р-83), дальше месяц с итогом
+ * и основанием, под ним день строкой с порциями и калориями и приёмы
+ * подпунктами. Месяцы от старых к новым; записи с кривой датой — в конце.
+ * Заголовок раздела ставит реестр.
  */
 export function intakeMarkdown(
-  intake: readonly Intake[],
-  dishList: readonly Dish[],
-  /** За период — по дню записи; кривая дата в период не попадает (Р-34). */
+  data: MarkdownData,
+  today: DateStr,
+  /** За период — по дню записи; кривая дата в период не попадает (Р-34). Таблица недель бывает шире. */
   period: Period | null = null,
 ): string {
-  const dishes = new Map(dishList.map((dish) => [dish.id, dish]))
-  const days = byDay(period === null ? intake : intake.filter((record) => inPeriod(record.date, period)))
-  if (days.size === 0) return 'Записей нет.'
+  const dishes = new Map(data.dishes.map((dish) => [dish.id, dish]))
+  const days = byDay(period === null ? data.intake : data.intake.filter((record) => inPeriod(record.date, period)))
+  const lines = weeksMarkdown(data, dishes, period, today)
+  if (days.size === 0) return lines.length === 0 ? 'Записей нет.' : [...lines, '', 'За выбранный период записей нет.'].join('\n')
 
   const dated = [...days.keys()].filter(isDateStr).sort()
   const crooked = [...days.keys()].filter((date) => !isDateStr(date)).sort()
 
-  const lines: string[] = []
   for (let index = 0; index < dated.length; ) {
     const month = (dated[index] as DateStr).slice(0, 7)
     const inMonth = dated.filter((date) => inPeriod(date, monthPeriod(month)))

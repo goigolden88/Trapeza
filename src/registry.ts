@@ -59,7 +59,8 @@ type KindEntry = {
   feed: (data: Data, day: DateStr) => FeedItem[]
   /**
    * Раздел выгрузки без заголовка: заголовок — подпись вида. `period` — вид
-   * отбирает свои записи по своей дате; null — за всё время (Р-34).
+   * отбирает свои записи по своей дате; null — за всё время (Р-34). Данные —
+   * целиком: недели для сравнения бывают шире периода (Р-83).
    */
   markdown: (data: Data, day: DateStr, period: Period | null) => string
   /** Разделы импорта по порядку разбора. Пусто — вид не импортируется. */
@@ -70,7 +71,7 @@ export const KINDS: { readonly [K in RecordKind]: KindEntry } = {
   intake: {
     label: 'Еда',
     feed: (data, day) => intakeFeed(data.intake, data.dishes, data.categories, day),
-    markdown: (data, _day, period) => intakeMarkdown(data.intake, data.dishes, period),
+    markdown: (data, day, period) => intakeMarkdown(data, day, period),
     import: [
       { spec: categoriesImportSpec, run: importCategories },
       { spec: dishesImportSpec, run: importDishes },

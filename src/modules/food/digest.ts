@@ -11,7 +11,17 @@
  * Заметки записей и рецепты в срез не идут никогда (Я-14).
  */
 
-import { addDays, days, formatPeriod, isDateStr, monthOf, plural, type DateStr } from '../../shared/core/dates.ts'
+import {
+  addDays,
+  days,
+  formatPeriod,
+  isDateStr,
+  monthOf,
+  monthPeriod,
+  plural,
+  type DateStr,
+  type Period,
+} from '../../shared/core/dates.ts'
 import {
   summaryPeriods,
   UNKNOWN,
@@ -23,6 +33,7 @@ import {
 } from '../../shared/core/summary.ts'
 import type { Dish, Meal, StoreRecord } from '../../app/model.ts'
 import { dayLink } from './feed.ts'
+import { kcalJudge, kcalSpan, kcalSpanBasis, kcalSpanUnknown, type JudgedDay } from './kcalDays.ts'
 import { MEAL_NAMES, normRuleText } from './labels.ts'
 import { activeNorms, checkWeek, indexDays, type DayIndex } from './norms.ts'
 import { monthNormText, monthSummary } from './month.ts'
@@ -53,7 +64,35 @@ function isCurrent(period: SummaryPeriod, day: DateStr): boolean {
   return period.from <= day && day <= period.to
 }
 
-function weekMetrics(data: DigestData, dishes: ReadonlyMap<string, Dish>, index: DayIndex, from: DateStr, day: DateStr): Metric[] | Unknown {
+/**
+ * Дни в норме калорий (Р-83) — той же функцией, что «Сегодня» и «Неделя».
+ * Нормы не было ни в одном дне отрезка — строки нет; ясных дней нет —
+ * «не известно» словами, а не ноль.
+ */
+function kcalNormMetrics(judge: (date: DateStr) => JudgedDay, period: Period, day: DateStr): Metric[] {
+  const span = kcalSpan(judge, period, day)
+  if (span === null) return []
+  return [
+    {
+      key: 'kcal.norm',
+      label: 'Дни в норме калорий',
+      value:
+        span.clear === 0
+          ? { unknown: UNKNOWN.notEnough, text: kcalSpanUnknown(span) }
+          : { n: span.met, unit: 'days' },
+      basis: kcalSpanBasis(span),
+    },
+  ]
+}
+
+function weekMetrics(
+  data: DigestData,
+  dishes: ReadonlyMap<string, Dish>,
+  index: DayIndex,
+  judge: (date: DateStr) => JudgedDay,
+  from: DateStr,
+  day: DateStr,
+): Metric[] | Unknown {
   const week = weekSummary(data.intake, dishes, data.categories, from, day)
   if (week.records === 0) {
     return { unknown: UNKNOWN.noData, text: 'За неделю ни одной записи: «не ел» и «не записывал» учёт не различает' }
@@ -104,6 +143,7 @@ function weekMetrics(data: DigestData, dishes: ReadonlyMap<string, Dish>, index:
       value: counted === 0 ? noKcal : { n: Math.round(kcal / week.logged), unit: 'kcal' },
       basis: `В среднем за ${week.logged} ${plural(week.logged, ['день', 'дня', 'дней'])} учёта, ${kcalOf}`,
     },
+    ...kcalNormMetrics(judge, week.period, day),
   ]
 
   for (const norm of activeNorms(data.norms)) {
@@ -127,7 +167,14 @@ function weekMetrics(data: DigestData, dishes: ReadonlyMap<string, Dish>, index:
  * учёта — по календарю, в концах отрезка ядра; нормы — числом выполненных
  * недель, и какие недели в счёте — в их основании (Р-72).
  */
-function monthMetrics(data: DigestData, dishes: ReadonlyMap<string, Dish>, index: DayIndex, from: DateStr, day: DateStr): Metric[] | Unknown {
+function monthMetrics(
+  data: DigestData,
+  dishes: ReadonlyMap<string, Dish>,
+  index: DayIndex,
+  judge: (date: DateStr) => JudgedDay,
+  from: DateStr,
+  day: DateStr,
+): Metric[] | Unknown {
   const month = monthSummary(data.intake, dishes, data.norms, index, monthOf(from), day)
   if (month.records === 0) {
     return { unknown: UNKNOWN.noData, text: 'За месяц ни одной записи: «не ел» и «не записывал» учёт не различает' }
@@ -158,6 +205,7 @@ function monthMetrics(data: DigestData, dishes: ReadonlyMap<string, Dish>, index
           : { n: Math.round(kcal / month.logged), unit: 'kcal' },
       basis: `В среднем за ${month.logged} ${plural(month.logged, ['день', 'дня', 'дней'])} учёта, по ${counted} из ${total} ${plural(total, RECORDS_OF)}`,
     },
+    ...kcalNormMetrics(judge, monthPeriod(month.month), day),
   ]
 
   for (const line of month.norms) {
@@ -210,14 +258,15 @@ export function attentionOf(
 export function summary(data: DigestData, day: DateStr): SummaryBody {
   const dishes = new Map(data.dishes.map((dish) => [dish.id, dish]))
   const index = indexDays(data.intake, dishes)
+  const judge = kcalJudge(data, dishes, day)
   return {
     periods: summaryPeriods(day).map((period) => ({
       ...period,
       through: isCurrent(period, day) ? day : null,
       metrics:
         period.grain === 'week'
-          ? weekMetrics(data, dishes, index, period.from, day)
-          : monthMetrics(data, dishes, index, period.from, day),
+          ? weekMetrics(data, dishes, index, judge, period.from, day)
+          : monthMetrics(data, dishes, index, judge, period.from, day),
     })),
     attention: attentionOf(data, day),
   }
