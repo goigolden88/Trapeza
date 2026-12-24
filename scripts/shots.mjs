@@ -127,6 +127,22 @@ async function weekLater() {
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
 }
 
+/** Отметка «куплено» сделана двумя неделями раньше: день сдвинут в базе демо, страница открыта заново (Р-89). */
+async function oldTrip() {
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('trapeza-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('settings', 'readwrite')
+      tx.objectStore('settings').put({ key: 'shoppingBoughtDay', value: '2026-11-14' })
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await run(`window.__before = true`)
+  await send('Page.reload')
+}
+
 /** Ответ ИИ с блюдами — в поле импорта, и «Разобрать». */
 const answer = (dishes) => async () => {
   await run(`(() => {
@@ -381,6 +397,18 @@ const SCREENS = [
   // «На выбранное» (Р-82) открыто само: в демо на неделю выбран куриный суп.
   { name: 'shopping', route: '/shopping', title: 'Покупки', ready: `${exists('.shop-pick')} && ${exists('.shop-item')}` },
   { name: 'shopping-usual', route: '/shopping?v=usual', title: 'Покупки', ready: `${exists('.shop__basis')} && ${exists('.shop-item')}` },
+  {
+    // Галочка с прошлого похода снята (Р-89): строка о ней и «Вернуть» над отделами.
+    name: 'shopping-past',
+    route: '/shopping',
+    title: 'Покупки',
+    ready: exists('.shop-item'),
+    steps: [
+      // Отметка и её день пишутся друг за другом: сдвигать день раньше, чем он записан, нельзя.
+      [tap('.shop-item .check-btn'), `${exists('.shop-item--done')} && new Promise((done) => setTimeout(() => done(true), 500))`],
+      [oldTrip, `!window.__before && ${exists('.shop__past')}`],
+    ],
+  },
   {
     // Выбраны ещё плов и лазанья: у неё нет состава — названа строкой, а не порциями.
     name: 'shopping-picked',
@@ -696,7 +724,7 @@ const MEASURE = `(() => {
   }
 
   // Блок «Калории», норма и дни калорий на «Неделе», «Заполнить с ИИ», «Как обычно?», карточка после перерыва, «Кафе», «Покупки» на выбранное и «Что приготовить»: кнопки, поля и ссылки — под палец.
-  for (const el of root.querySelectorAll('.cafe button, .cafe input, .cafe-here button, .cafe-here input, .kcal a, .kcal button, .kcal input, .norm--kcal button, .week-kcal a, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose,.cook button, .cook input, .cook__fill')) {
+  for (const el of root.querySelectorAll('.cafe button, .cafe input, .cafe-here button, .cafe-here input, .kcal a, .kcal button, .kcal input, .norm--kcal button, .week-kcal a, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose, .shop__past button, .cook button, .cook input, .cook__fill')) {
     const { height } = el.getBoundingClientRect()
     if (visible(el) && height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - height) })
   }

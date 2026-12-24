@@ -15,7 +15,7 @@
 import { addDays, formatPeriod, isDateStr, plural, weekStart, type DateStr, type Period } from '../../shared/core/dates.ts'
 import type { Aisle, Dish, Intake, Unit } from '../../app/model.ts'
 import { AISLE_NAMES, AISLES, DEFAULT_AISLE, UNIT_NAMES, UNITS } from './ingredients.ts'
-import type { WeekDish } from './cook.ts'
+import { dayText, type WeekDish } from './cook.ts'
 import { FORMS, formatNumber, portions } from './labels.ts'
 import { normName } from './names.ts'
 import { WEEK_DAYS } from './norms.ts'
@@ -51,6 +51,9 @@ export const HOME_KEY = 'shoppingHome'
 
 /** Настройка устройства: отмеченное «куплено» — ключи строк списка. */
 export const BOUGHT_KEY = 'shoppingBought'
+
+/** Настройка устройства: день последней отметки «куплено» (Р-89). */
+export const BOUGHT_DAY_KEY = 'shoppingBoughtDay'
 
 /** Погрешность дробей: 600,0000001 г — это 600, а не 610. */
 const EPS = 1e-6
@@ -514,4 +517,26 @@ export function shoppingText(
 /** Ключи из настройки устройства: список строк, остальное — мимо. */
 export function readKeys(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : []
+}
+
+// ─── Поход (Р-89) ──────────────────────────────────────────────────────────
+
+/** День из настройки устройства; нет его или не день — null. */
+export function readDay(value: unknown): DateStr | null {
+  return typeof value === 'string' && isDateStr(value) ? value : null
+}
+
+/**
+ * Идёт ли ещё поход, в котором отмечали в последний раз (Р-89): последняя
+ * отметка — сегодня или вчера. День позже сегодняшнего — часы перевели, поход
+ * тот же. Дня нет — отмечено до того, как его стали помнить: поход прежний.
+ */
+export function sameTrip(day: DateStr | null, today: DateStr): boolean {
+  return day !== null && day >= addDays(today, -1)
+}
+
+/** «Отмеченное 14 декабря снято — это новый поход»; дня нет — без даты. */
+export function pastTripText(day: DateStr | null, today: DateStr): string {
+  const what = day === null ? 'Прежние отметки сняты' : `Отмеченное ${dayText(day, today)} снято`
+  return `${what} — это новый поход`
 }

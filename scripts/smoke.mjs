@@ -3174,6 +3174,8 @@ async function shoppingScenario() {
     `после перезагрузки куплено ${kept}; ${JSON.stringify(cleared)}`,
   )
 
+  await tripScenario()
+
   // Блюдо без состава — одним тапом на «Блюда» с поиском.
   const missingTitle = await run(`[...document.querySelectorAll('.fold__btn')].map((el) => el.textContent.trim()).find((text) => text.includes('без состава')) ?? ''`)
   await unfold(missingTitle)
@@ -3187,6 +3189,98 @@ async function shoppingScenario() {
     dishName !== '' && String(dishHash).startsWith('#/dishes?q=') && has(found, 'Найдено') && has(found, dishName),
     `${dishName}; ${dishHash}; ${line(found, 'Найдено')}`,
   )
+}
+
+/**
+ * Отметки «куплено» живут один поход (Р-89), на «Как обычно» в демо: день
+ * последней отметки сдвигается прямо в базе. Раньше вчерашнего — список чистый
+ * и «Вернуть»; показ ничего не пишет; новая отметка забывает прежние.
+ */
+async function tripScenario() {
+  /** День последней отметки в базе демо: `shift` дней от сегодня; `null` — убрать, как до обновления. */
+  const setDay = (shift) => run(`new Promise((done, fail) => {
+    const at = new Date()
+    at.setDate(at.getDate() + ${shift ?? 0})
+    const two = (n) => String(n).padStart(2, '0')
+    const value = at.getFullYear() + '-' + two(at.getMonth() + 1) + '-' + two(at.getDate())
+    const request = indexedDB.open('trapeza-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('settings', 'readwrite')
+      const key = 'shoppingBoughtDay'
+      if (${shift === null}) tx.objectStore('settings').delete(key)
+      else tx.objectStore('settings').put({ key, value })
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  const again = () => reload(`document.querySelector('.shop-item') !== null`, 'строки списка после сдвига дня')
+  const seen = () => run(`({
+    done: [...document.querySelectorAll('.shop-item--done .shop-item__text')].map((el) => el.firstChild.textContent),
+    past: document.querySelector('.shop__past-text')?.textContent.replace(/\\u00A0/g, ' ') ?? '',
+    totals: [...document.querySelectorAll('.shop__total')].map((el) => el.textContent).join(),
+  })`)
+  const tick = async (at) => {
+    await act(`document.querySelectorAll('.shop-item:not(.shop-item--done) .check-btn')[${at}]?.click()`)
+    await sleep(400)
+  }
+
+  const full = await seen()
+  await tick(0)
+  const ticked = await seen()
+  await setDay(-1)
+  await again()
+  const yesterday = await seen()
+  await setDay(-2)
+  await again()
+  const old = await seen()
+  await again()
+  const reopened = await seen()
+  const fit = await atWidths([320, 360], fitOf('.shop__past-text, .shop__past button'))
+  await act(`byText('.shop__past button', 'Вернуть')?.click()`)
+  await sleep(400)
+  const restored = await seen()
+  await again()
+  const kept = await seen()
+  check(
+    'галочка вчерашняя — на месте; старше — список и итоги полные, «Отмеченное … снято» и «Вернуть», и после второго открытия; «Вернуть» — галочка снова тут и после перезагрузки — Р-89',
+    ticked?.done.length === 1 &&
+      ticked.totals !== full?.totals &&
+      JSON.stringify(yesterday) === JSON.stringify(ticked) &&
+      old?.done.length === 0 &&
+      old.totals === full?.totals &&
+      /^Отмеченное \d+ [а-я]+( \d{4})? снято — это новый поход$/.test(old.past) &&
+      JSON.stringify(reopened) === JSON.stringify(old) &&
+      JSON.stringify(restored) === JSON.stringify(ticked) &&
+      JSON.stringify(kept) === JSON.stringify(ticked),
+    `${JSON.stringify({ ticked, yesterday, old, reopened, restored, kept })}`,
+  )
+  check(
+    'на 320 и 360 строка о снятых отметках целиком, «Вернуть» от 44, вбок не листается — Р-89',
+    fit.every(({ seen: each }) => fits(each) && each.count === 2),
+    JSON.stringify(fit),
+  )
+
+  // Дня нет — отмечено до обновления; отметили другое — прежнее забыто.
+  await setDay(null)
+  await again()
+  const undated = await seen()
+  await tick(1)
+  const next = await seen()
+  await again()
+  const nextKept = await seen()
+  check(
+    'отмеченное до обновления — «Прежние отметки сняты»; новая галочка — серая одна, строки с «Вернуть» нет — Р-89',
+    undated?.done.length === 0 &&
+      undated.past === 'Прежние отметки сняты — это новый поход' &&
+      next?.done.length === 1 &&
+      next.done[0] !== ticked?.done[0] &&
+      next.past === '' &&
+      JSON.stringify(nextKept) === JSON.stringify(next),
+    JSON.stringify({ undated, next, nextKept }),
+  )
+  await act(`byText('button', 'Новый список')?.click()`)
+  await sleep(400)
 }
 
 /**

@@ -8,6 +8,7 @@ import {
   arrangeLines,
   assumedText,
   basisText,
+  BOUGHT_DAY_KEY,
   BOUGHT_KEY,
   DEFAULT_SHOPPING_DAYS,
   EMPTY_TEXT,
@@ -18,12 +19,15 @@ import {
   lineQuantity,
   missingText,
   notAtHomeText,
+  pastTripText,
   periodChip,
   PICKED_DAYS,
   pickedDishText,
   pickedShopping,
   pickedTitle,
+  readDay,
   readKeys,
+  sameTrip,
   SHOPPING_PERIODS,
   shoppingList,
   shoppingText,
@@ -159,49 +163,90 @@ export function Shopping() {
 /** «Всегда дома» и «куплено» этого устройства — одни на оба вида списка. */
 type Marks = {
   home: readonly string[]
+  /** Отмеченное в нынешнем походе (Р-89). */
   bought: readonly string[]
+  /** Отмеченное в прежнем походе: снято, но ещё не забыто. Идёт нынешний — пусто. */
+  past: readonly string[]
+  /** Строка о снятом: «Отмеченное 14 декабря снято — это новый поход». */
+  pastText: string
   error: string
   toggleBought: (key: string) => void
   clearBought: () => void
+  /** «Вернуть»: прежние отметки — снова в счёте, сегодняшним днём. */
+  restoreBought: () => void
   setAtHome: (key: string, on: boolean) => void
 }
 
-/** Отметки из настроек устройства — они не синхронизируются. `ready: false` — ещё читаются. */
-function useMarks(): { ready: false; error: string } | ({ ready: true } & Marks) {
+/**
+ * Отметки из настроек устройства — они не синхронизируются. `ready: false` — ещё
+ * читаются. Прежний поход решается при показе (Р-89): открытый экран ничего не
+ * пишет, забывает прежнее только новая отметка.
+ */
+function useMarks(today: DateStr): { ready: false; error: string } | ({ ready: true } & Marks) {
   const [home, setHome] = useState<string[] | null>(null)
-  const [bought, setBought] = useState<string[] | null>(null)
+  const [stored, setStored] = useState<string[] | null>(null)
+  const [day, setDay] = useState<DateStr | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
-    void Promise.all([db.settings.get(HOME_KEY), db.settings.get(BOUGHT_KEY)]).then(
-      ([storedHome, storedBought]) => {
+    void Promise.all([db.settings.get(HOME_KEY), db.settings.get(BOUGHT_KEY), db.settings.get(BOUGHT_DAY_KEY)]).then(
+      ([storedHome, storedBought, storedDay]) => {
         setHome(readKeys(storedHome))
-        setBought(readKeys(storedBought))
+        setStored(readKeys(storedBought))
+        setDay(readDay(storedDay))
       },
       (failure: unknown) => setError(describe(failure)),
     )
   }, [])
 
-  async function store(key: string, next: string[], set: (value: string[]) => void) {
+  /** Пишет настройки по порядку; не записалась одна — следующие не трогает. */
+  async function store(...entries: [key: string, value: string[] | DateStr][]) {
     setError('')
-    set(next)
     try {
-      await db.settings.set(key, next)
+      for (const [key, value] of entries) await db.settings.set(key, value)
     } catch (failure) {
       setError(describe(failure))
     }
   }
 
-  if (home === null || bought === null) return { ready: false, error }
+  if (home === null || stored === null) return { ready: false, error }
+  const same = sameTrip(day, today)
+  const bought = same ? stored : []
+
+  function saveBought(next: string[]) {
+    setStored(next)
+    void store([BOUGHT_KEY, next])
+  }
+
+  /**
+   * Сначала отметки, потом день: оборвись запись посередине — новая отметка
+   * окажется под «Вернуть», а не прежние молча оживут.
+   */
+  function mark(key: string) {
+    const next = [...bought, key]
+    setStored(next)
+    setDay(today)
+    void store([BOUGHT_KEY, next], [BOUGHT_DAY_KEY, today])
+  }
+
   return {
     ready: true,
     home,
     bought,
+    past: same ? [] : stored,
+    pastText: pastTripText(day, today),
     error,
-    toggleBought: (key) =>
-      void store(BOUGHT_KEY, bought.includes(key) ? bought.filter((each) => each !== key) : [...bought, key], setBought),
-    clearBought: () => void store(BOUGHT_KEY, [], setBought),
-    setAtHome: (key, on) => void store(HOME_KEY, on ? [...home, key] : home.filter((each) => each !== key), setHome),
+    toggleBought: (key) => (bought.includes(key) ? saveBought(bought.filter((each) => each !== key)) : mark(key)),
+    clearBought: () => saveBought([]),
+    restoreBought: () => {
+      setDay(today)
+      void store([BOUGHT_DAY_KEY, today])
+    },
+    setAtHome: (key, on) => {
+      const next = on ? [...home, key] : home.filter((each) => each !== key)
+      setHome(next)
+      void store([HOME_KEY, next])
+    },
   }
 }
 
@@ -225,7 +270,7 @@ function ShoppingList({
   onKind: (kind: Kind) => void
 }) {
   const [days, setDays] = useState(DEFAULT_SHOPPING_DAYS)
-  const marks = useMarks()
+  const marks = useMarks(today)
 
   const periods = (
     <div className="chips" role="group" aria-label="На сколько дней">
@@ -426,6 +471,8 @@ function Products({
   const [note, setNote] = useState('')
   const boughtSet = new Set(marks.bought)
   const anyBought = list.groups.some((group) => group.lines.some((line) => boughtSet.has(line.key)))
+  // Прежде отмеченного в этом списке нет — и говорить о снятом нечего.
+  const anyPast = list.groups.some((group) => group.lines.some((line) => marks.past.includes(line.key)))
 
   async function share() {
     setNote('')
@@ -453,6 +500,14 @@ function Products({
         <p className="stub">{empty}</p>
       ) : (
         <>
+          {anyPast && (
+            <div className="shop__past">
+              <span className="shop__past-text">{marks.pastText}</span>
+              <button type="button" className="btn" onClick={marks.restoreBought}>
+                Вернуть
+              </button>
+            </div>
+          )}
           {list.groups.map((group) => {
             const total = groupTotal(group, days, boughtSet)
             return (

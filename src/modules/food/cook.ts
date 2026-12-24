@@ -301,7 +301,7 @@ export const ALL_PICKED_TEXT = 'Все давние блюда уже в спи�
 export const NO_INGREDIENTS_TEXT = 'в покупки не попадёт: нет состава'
 
 /** «14 ноября»; другой год — «14 ноября 2025». */
-function dayText(day: DateStr, today: DateStr): string {
+export function dayText(day: DateStr, today: DateStr): string {
   const text = formatDateLong(day)
   const year = ` ${day.slice(0, 4)}`
   return day.slice(0, 4) === today.slice(0, 4) ? text.slice(0, -year.length) : text
