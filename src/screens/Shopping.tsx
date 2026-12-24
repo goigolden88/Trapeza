@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Dish } from '../app/model.ts'
 import { stepCook, weekDishes, type WeekDish } from '../modules/food/cook.ts'
+import { FILL_INGREDIENTS_PATH } from '../modules/food/fill.ts'
 import { AISLE_NAMES } from '../modules/food/ingredients.ts'
 import {
   arrangeLines,
@@ -418,6 +419,9 @@ function Usual({ list, days, marks }: { list: UsualShopping; days: number; marks
       {list.notAtHome > 0 && <p className="muted">{notAtHomeText(list.notAtHome)}</p>}
       {list.missing.length > 0 && (
         <Fold id="shopping:missing" title={missingText(list.missing.length)} folded sub>
+          <Link className="shop__fill" to={FILL_INGREDIENTS_PATH}>
+            Заполнить все с ИИ
+          </Link>
           <p className="muted">Тап по названию — блюдо на «Блюдах»: там видно, чего не хватает.</p>
           <DishLinks dishes={list.missing} />
         </Fold>
@@ -440,9 +444,11 @@ function Usual({ list, days, marks }: { list: UsualShopping; days: number; marks
       />
 
       <p className="muted">
-        Список — оценка по прошлому: что ели, умноженное на состав блюд. Состав блюд загружается через
-        «Настройки» → «Экспорт и импорт» → «Импорт записей». Подробнее — в <Link to="/help">справке</Link>,
-        «Покупки».
+        Список — оценка по прошлому: что ели, умноженное на состав блюд. Подробнее — в{' '}
+        <Link to="/help">справке</Link>, «Покупки». Состав поможет заполнить ИИ:{' '}
+        <Link className="shop__fill" to={FILL_INGREDIENTS_PATH}>
+          «Блюда» → «Заполнить с ИИ»
+        </Link>
       </p>
     </>
   )

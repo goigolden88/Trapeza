@@ -1937,6 +1937,74 @@ async function fillScenario() {
   await sleep(300)
   await act(`byText('button', 'Снять норму')?.click()`)
   await sleep(800)
+  await fillRecipeScenario()
+}
+
+/**
+ * Рецепты тем же блоком (Р-90): «Чаю прогона» дописан состав — и только тогда
+ * он просит рецепт; дописанный виден тапом на «Что приготовить», второй ответ
+ * его не меняет.
+ */
+async function fillRecipeScenario() {
+  const tea = 'Чай прогона'
+  /** Ответ ИИ — в поле и «Разобрать»; текст сводки. */
+  const parse = async (dishes) => {
+    await act(`set(document.querySelector('[name="fill-answer"]'), ${JSON.stringify(JSON.stringify({ format: 'trapeza-import', version: 1, dishes }))})`)
+    await sleep(200)
+    await act(`byText('button', 'Разобрать')?.click()`)
+    await sleep(700)
+    return run(`document.querySelector('.import__plan')?.innerText ?? ''`)
+  }
+  const load = async () => {
+    await act(`startsWith('button', 'Загрузить')?.click()`)
+    await sleep(1000)
+  }
+  /** Строка «Чая» в запросе, когда выбран один «Рецепт». */
+  const asked = async () => {
+    await act(`
+      for (const chip of document.querySelectorAll('.fill-parts .chip--on')) if (chip.textContent.trim() !== 'Рецепт') chip.click()
+    `)
+    await sleep(300)
+    if (!(await fillBlock())?.on.includes('Рецепт')) await act(`byText('.fill-parts .chip', 'Рецепт')?.click()`)
+    await sleep(300)
+    await act(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.smokeCopied = text } }, configurable: true }); window.smokeCopied = ''`)
+    await act(`byText('button', 'Скопировать для ИИ')?.click()`)
+    await sleep(300)
+    const text = String(await run(`window.smokeCopied ?? ''`))
+    return text.split('\n').find((each) => each.startsWith(`- "${tea}"`)) ?? ''
+  }
+
+  await go('/dishes')
+  await unfold('Заполнить с ИИ')
+  const noProducts = await asked()
+  await parse([{ name: tea, ingredients: [{ product: 'Чай', amount: 2, unit: 'г' }, { product: 'Сахар', amount: 5, unit: 'г' }] }])
+  await load()
+  const withProducts = await asked()
+  const plan = await parse([
+    { name: tea, recipe: 'Порций: 1\n\nКак готовить\n1. Залить кипятком.' },
+    { name: 'Чай прогона с мёдом', recipe: 'Чужой' },
+  ])
+  await load()
+  const again = await parse([{ name: tea, recipe: 'Другой рецепт' }])
+
+  await go('/shopping?v=cook')
+  await waitFor(`document.querySelector('.cook .search') !== null`, '«Что приготовить» после ответа с рецептом')
+  await act(`set(document.querySelector('.cook .search'), ${JSON.stringify(tea)})`)
+  await sleep(400)
+  await act(`document.querySelector('.cook__open')?.click()`)
+  await sleep(300)
+  const recipe = await run(`document.querySelector('.cook__recipe')?.textContent ?? ''`)
+  check(
+    '«Рецепт»: без состава не просится, с составом — просится по нему; дописан и виден тапом на «Что приготовить», второй ответ его не меняет — Р-90',
+    noProducts === '' &&
+      withProducts.startsWith(`- "${tea}" — "recipe"; известно: `) &&
+      withProducts.endsWith('состав на одну порцию: Чай — 2 г; Сахар — 5 г') &&
+      has(plan, 'Изменится: 1 блюдо') &&
+      has(plan, 'Чай прогона с мёдом: такого блюда в справочнике нет') &&
+      has(again, 'Добавлять нечего') &&
+      recipe === 'Порций: 1\n\nКак готовить\n1. Залить кипятком.',
+    `«${noProducts}» → «${withProducts}»; ${line(plan, 'Изменится')}; ${line(again, 'нечего')}; ${JSON.stringify(recipe)}`,
+  )
 }
 
 /**
@@ -3179,6 +3247,26 @@ async function shoppingScenario() {
   // Блюдо без состава — одним тапом на «Блюда» с поиском.
   const missingTitle = await run(`[...document.querySelectorAll('.fold__btn')].map((el) => el.textContent.trim()).find((text) => text.includes('без состава')) ?? ''`)
   await unfold(missingTitle)
+  // «Заполнить все с ИИ» над списком и ссылка внизу — туда же, куда из «Что приготовить» (Р-90).
+  const fillLinks = await run(`[...document.querySelectorAll('.shop__fill')].map((el) => [el.textContent.trim(), el.getAttribute('href'), el.getBoundingClientRect().height >= 44])`)
+  const usual = await run('location.hash')
+  await act(`document.querySelector('.shop__fill')?.click()`)
+  await waitFor(FILL_READY, '«Заполнить с ИИ» по ссылке из «Покупок»')
+  const fill = await fillBlock()
+  await run('history.back()')
+  await waitFor(`document.querySelector('.shop__dish') !== null`, '«Назад» — к списку без состава')
+  check(
+    '«Как обычно» → «Заполнить все с ИИ» и ссылка внизу: «Заполнить с ИИ» развёрнут, выбран «Состав», «Назад» — обратно — Р-90',
+    JSON.stringify(fillLinks) ===
+      JSON.stringify([
+        ['Заполнить все с ИИ', '#/dishes?fill=ingredients', true],
+        ['«Блюда» → «Заполнить с ИИ»', '#/dishes?fill=ingredients', true],
+      ]) &&
+      fill?.open === true &&
+      JSON.stringify(fill.on) === JSON.stringify(['Состав']) &&
+      (await run('location.hash')) === usual,
+    JSON.stringify({ fillLinks, fill, usual }),
+  )
   const dishName = await run(`document.querySelector('.shop__dish')?.textContent.trim() ?? ''`)
   await act(`document.querySelector('.shop__dish')?.click()`)
   await sleep(900)
@@ -3283,6 +3371,28 @@ async function tripScenario() {
   await sleep(400)
 }
 
+/** Блок «Заполнить с ИИ» раскрыт. */
+const FILL_READY = `document.querySelector('.fill-parts') !== null`
+
+/**
+ * Блок «Заполнить с ИИ» на «Блюдах»: раскрыт ли, какие чипы есть и выбраны
+ * и видны ли без прокрутки заголовок и «Скопировать» — между полосой демо и вкладками.
+ */
+const fillBlock = () => run(`(() => {
+  const head = [...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === 'Заполнить с ИИ')
+  if (!head) return null
+  const copy = [...document.querySelectorAll('.import .btn')].find((el) => el.textContent.trim() === 'Скопировать для ИИ')
+  const chips = [...document.querySelectorAll('.fill-parts .chip')]
+  const top = document.querySelector('.demo-bar')?.getBoundingClientRect().bottom ?? 0
+  const bottom = document.querySelector('.tabs').getBoundingClientRect().top
+  return {
+    open: head.getAttribute('aria-expanded') === 'true',
+    chips: chips.map((el) => el.textContent.trim()),
+    on: chips.filter((el) => el.getAttribute('aria-pressed') === 'true').map((el) => el.textContent.trim()),
+    seen: copy !== undefined && head.getBoundingClientRect().top >= top && copy.getBoundingClientRect().bottom <= bottom,
+  }
+})()`)
+
 /**
  * «Что приготовить» (Р-81) на демо: переключатель на «Покупках», давний плов
  * с датой и оценкой, рецепт по тапу; «На эту неделю» — с порциями, переживает
@@ -3331,6 +3441,52 @@ async function cookScenario() {
     'на 320 и 360 «Что приготовить» вбок не листается, надписи целиком, кнопки от 44 — Р-81',
     fit.every(({ seen }) => fits(seen)),
     JSON.stringify(fit),
+  )
+
+  // ─ Прямо к «Заполнить с ИИ» (Р-90): блок свёрнут, ссылка — внизу экрана телефона.
+  await go('/dishes')
+  if ((await fillBlock())?.open) {
+    await act(`byText('.fold__btn', 'Заполнить с ИИ')?.click()`)
+    await sleep(400)
+  }
+  const foldedBefore = await fillBlock()
+  await go('/shopping?v=cook')
+  await waitFor(COOK_READY, '«Что приготовить» перед ссылкой к «Заполнить с ИИ»')
+  await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: true })
+  await sleep(300)
+  await run(`document.querySelector('.cook__fill')?.scrollIntoView({ block: 'end' })`)
+  await act(`document.querySelector('.cook__fill')?.click()`)
+  await waitFor(FILL_READY, '«Заполнить с ИИ» по ссылке из «Что приготовить»')
+  await sleep(500)
+  const landed = await fillBlock()
+  await send('Emulation.clearDeviceMetricsOverride')
+  await sleep(300)
+  const chipsFit = await atWidths([320, 360], fitOf('.fill-parts, .fill-parts .chip, .import .btn'))
+  await act(`byText('.fill-parts .chip', 'Рецепт')?.click()`)
+  await sleep(300)
+  const both = await fillBlock()
+  await act(`byText('.fold__btn', 'Заполнить с ИИ')?.click()`)
+  await sleep(800)
+  const foldedAgain = await fillBlock()
+  await run('history.back()')
+  await waitFor(COOK_READY, '«Назад» — к «Что приготовить»')
+  const returned = await run('location.hash')
+  check(
+    '«Что приготовить» → ссылка: «Заполнить с ИИ» развёрнут и на виду, выбран один «Состав»; чипы переключаются, тап сворачивает, «Назад» — обратно — Р-90',
+    foldedBefore?.open === false &&
+      landed?.open === true &&
+      landed.seen === true &&
+      JSON.stringify(landed.on) === JSON.stringify(['Состав']) &&
+      JSON.stringify(both?.on) === JSON.stringify(['Состав', 'Рецепт']) &&
+      foldedAgain?.open === false &&
+      returned === '#/shopping?v=cook',
+    JSON.stringify({ foldedBefore, landed, both, foldedAgain, returned }),
+  )
+  check(
+    'четыре чипа «Заполнить с ИИ» на 320 и 360: «Рецепт» последним, надписи целиком, касания от 44, вбок не листается — Р-90',
+    JSON.stringify(landed?.chips) === JSON.stringify(['Калории', 'Состав', 'Категория', 'Рецепт']) &&
+      chipsFit.every(({ seen }) => fits(seen)),
+    JSON.stringify({ chips: landed?.chips, chipsFit }),
   )
 
   // Два тапа «+» подряд — обе половины: правка читает базу, а не экран.
