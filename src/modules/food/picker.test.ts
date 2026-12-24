@@ -34,9 +34,46 @@ describe('«Частые» — Р-26', () => {
     expect(names(frequentDishes(live, intake, 'lunch', '2026-03-12'))).toEqual(['Щи', 'Компот'])
   })
 
-  it('окно не пусто — давнее вне окна в «Частые» не идёт', () => {
-    const intake = [eaten('2026-01-05', 'Борщ'), eaten('2026-03-10', 'Щи')]
-    expect(names(frequentDishes(live, intake, 'lunch', '2026-03-12'))).toEqual(['Щи'])
+  it('свежих меньше предела — свежее первым, давнее за ним, даже если бывало чаще — Р-88', () => {
+    const intake = [
+      eaten('2026-01-04', 'Компот'),
+      eaten('2026-01-05', 'Борщ'),
+      eaten('2026-01-06', 'Борщ'),
+      eaten('2026-03-10', 'Щи'),
+    ]
+    expect(names(frequentDishes(live, intake, 'lunch', '2026-03-12'))).toEqual(['Щи', 'Борщ', 'Компот'])
+  })
+
+  describe('возвращение после перерыва — Р-88', () => {
+    // Привычное: чем меньше номер, тем больше дней блюдо было завтраком в октябре.
+    const habits = Array.from({ length: FREQUENT_MAX }, (_, n) => dish(`Привычное ${n}`))
+    const october = habits.flatMap((each, n) =>
+      Array.from({ length: FREQUENT_MAX - n }, (_, back) =>
+        eaten(`2026-10-${String(back + 10)}`, each.name, { meal: 'breakfast' }),
+      ),
+    )
+    const all = [dish('Кофе'), ...habits]
+    const coffee = eaten('2026-12-24', 'Кофе', { meal: 'breakfast' })
+
+    it('в день возвращения — привычные; назавтра записанное первое, за ним прежние', () => {
+      const intake = [...october, coffee]
+      expect(names(frequentDishes(all, intake, 'breakfast', '2026-12-24'))).toEqual(names(habits))
+      expect(names(frequentDishes(all, intake, 'breakfast', '2026-12-25'))).toEqual(['Кофе', ...names(habits).slice(0, -1)])
+    })
+
+    it('не бывшего в этом приёме нет, даже если место осталось; у приёма без истории — пусто', () => {
+      const intake = [...october.filter((each) => each.dishId === 'dish:Привычное 0'), coffee, eaten('2026-10-10', 'Привычное 1')]
+      expect(names(frequentDishes(all, intake, 'breakfast', '2026-12-25'))).toEqual(['Кофе', 'Привычное 0'])
+      expect(frequentDishes(all, intake, 'dinner', '2026-12-25')).toEqual([])
+    })
+
+    it('свежих набралось на весь ряд — давнее не вытесняет, как бы часто ни бывало', () => {
+      const fresh = Array.from({ length: FREQUENT_MAX + 1 }, (_, n) => dish(`Свежее ${n}`))
+      const intake = [...october, ...fresh.map((each) => eaten('2026-12-20', each.name, { meal: 'breakfast' }))]
+      expect(names(frequentDishes([...all, ...fresh], intake, 'breakfast', '2026-12-25'))).toEqual(
+        names(fresh).slice(0, FREQUENT_MAX),
+      )
+    })
   })
 
   it('окно пусто — вся история до дня, как у порядка Р-17', () => {

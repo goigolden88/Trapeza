@@ -1423,6 +1423,18 @@ async function scenario() {
     `${line(repeated, 'в 1 записи')}; ${line(repeated, 'ккал по')}`,
   )
 
+  // К 4 марта за месяц в обеде один компот (4 и 5 февраля), борщ — 3-го,
+  // раньше окна: ряд он дополняет, а не пропадает (Р-88).
+  await go('/?day=2026-03-04')
+  await act(`byText('button', 'Обед')?.click()`)
+  await sleep(400)
+  const refilled = await run(`[...document.querySelectorAll('.meal__pick .pick__frequent .chip')].map((el) => el.textContent.trim())`)
+  check(
+    '«Частые»: за месяц одно блюдо — за ним бывшее в обеде раньше — Р-88',
+    JSON.stringify(refilled) === JSON.stringify(['Компот', 'БОРЩ']),
+    JSON.stringify(refilled),
+  )
+
   await syncScenario()
 
   // ─ Service worker: без него нет ни офлайна, ни автообновления.

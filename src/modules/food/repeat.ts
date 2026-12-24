@@ -50,14 +50,13 @@ export function byFrequency(dishes: readonly Dish[], intake: readonly Intake[], 
 
 /**
  * Частота блюд приёма до дня (Р-17): id блюда → в скольких днях оно было
- * в этом приёме — за окно и за всю историю до дня. `counted` — то, по чему
- * судится «было ли блюдо»: окно, а пустое окно — вся история.
+ * в этом приёме — за окно и за всю историю до дня.
  */
 export function mealFrequency(
   intake: readonly Intake[],
   meal: Meal,
   day: DateStr,
-): { recent: Map<string, number>; all: Map<string, number>; counted: Map<string, number> } {
+): { recent: Map<string, number>; all: Map<string, number> } {
   const from = windowStart(day)
   const recent = new Map<string, Set<string>>()
   const all = new Map<string, Set<string>>()
@@ -71,8 +70,7 @@ export function mealFrequency(
     if (record.date >= from) add(recent, record)
   }
   const sizes = (map: Map<string, Set<string>>) => new Map([...map].map(([id, days]) => [id, days.size]))
-  const result = { recent: sizes(recent), all: sizes(all) }
-  return { ...result, counted: result.recent.size > 0 ? result.recent : result.all }
+  return { recent: sizes(recent), all: sizes(all) }
 }
 
 /** Последний такой же приём до дня: его день и записи. Не было — null. */
