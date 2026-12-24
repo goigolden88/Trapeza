@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { buildSummary, checkSummary, UNKNOWN, type Metric, type PeriodSummary } from '../../shared/core/summary.ts'
 import type { Category, Dish, Intake, Norm } from '../../app/model.ts'
 import { attentionOf, NO_KCAL, summary, type DigestData } from './digest.ts'
+import { createKcalNorm } from './kcalNorm.ts'
 
 /**
  * Срез итогов (Р-55). День расчёта — среда 11 февраля: прошлая неделя —
@@ -143,6 +144,55 @@ describe('неделя — числа экрана «Неделя» с осно�
     const periods = summary(data, '2026-03-04').periods
     expect(periods[0]?.metrics).toMatchObject({ unknown: UNKNOWN.noData })
     expect(periods[1]?.metrics).toMatchObject({ unknown: UNKNOWN.noData })
+  })
+})
+
+describe('дни в норме калорий — kcal.norm (Р-83)', () => {
+  // Основной приём один, обед: дни с обедом закончены.
+  const mains = { id: 'meals:main', updatedAt: at, meals: ['lunch' as const] }
+  const withNorm = (...meals: DigestData['meals']): DigestData => ({ ...data, meals: [mains, ...meals] })
+  const flat = (each: Metric) => ({ ...each, basis: each.basis.replace(/\s/g, ' ') })
+
+  it('неделя и месяц — числом дней, с правилом, ясными и неясными; проверка ядра довольна', () => {
+    const own = withNorm(createKcalNorm({ min: 250 }, '2026-01-01', at))
+    const [last, current, january, february] = summary(own, DAY).periods
+    // 2-е — 500, 3-е — 300: в норме; 4-е — 300, хоть обеда и нет; Сырок и Борщ — калории не известны.
+    expect(flat(metric(last, 'kcal.norm'))).toEqual({
+      key: 'kcal.norm',
+      label: 'Дни в норме калорий',
+      value: { n: 3, unit: 'days' },
+      basis: 'не меньше 250 ккал в день: из 3 дней с ясным исходом, 2 не ясны',
+    })
+    // 9-е — 200, не набралось; 10-е — 500; сегодня пусто.
+    expect(flat(metric(current, 'kcal.norm'))).toMatchObject({
+      value: { n: 1, unit: 'days' },
+      basis: 'не меньше 250 ккал в день: из 2 дней с ясным исходом',
+    })
+    expect(january?.metrics).toMatchObject({ unknown: UNKNOWN.noData })
+    expect(metric(february, 'kcal.norm').value).toEqual({ n: 4, unit: 'days' })
+    expect(() => checkSummary(buildSummary(summary(own, DAY), own, DAY))).not.toThrow()
+  })
+
+  it('нормы в отрезке не было — ключа нет', () => {
+    const keys = (from: DigestData) =>
+      summary(from, DAY).periods.map((each) => Array.isArray(each.metrics) && each.metrics.some(({ key }) => key === 'kcal.norm'))
+    expect(keys(data)).toEqual([false, false, false, false])
+    // Поставлена на этой неделе — у прошлой ключа нет.
+    expect(keys(withNorm(createKcalNorm({ min: 250 }, '2026-02-09', at)))).toEqual([false, true, false, true])
+  })
+
+  it('ясных дней нет — not-enough со словами, а не ноль', () => {
+    const own = { ...withNorm(createKcalNorm({ max: 2000 }, '2026-01-01', at)), intake: [eaten('2026-02-10', 'lunch', 'Сырок')] }
+    const found = flat(metric(summary(own, DAY).periods[1], 'kcal.norm'))
+    expect(found.value).toEqual({ unknown: UNKNOWN.notEnough, text: 'Ни одного дня с ясным исходом: 1 не ясен' })
+    expect(found.basis).toBe('не больше 2 000 ккал в день: из 0 дней с ясным исходом, 1 не ясен')
+    expect(() => checkSummary(buildSummary(summary(own, DAY), own, DAY))).not.toThrow()
+  })
+
+  it('норма менялась посреди отрезка — так и сказано вместо правила', () => {
+    const own = withNorm(createKcalNorm({ min: 250 }, '2026-01-01', at), createKcalNorm({ min: 400 }, '2026-02-03', at))
+    expect(metric(summary(own, DAY).periods[0], 'kcal.norm').basis).toMatch(/^норма менялась: из \d/)
+    expect(flat(metric(summary(own, DAY).periods[1], 'kcal.norm')).basis).toMatch(/^не меньше 400 ккал в день: /)
   })
 })
 

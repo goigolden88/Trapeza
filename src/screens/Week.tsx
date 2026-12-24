@@ -27,6 +27,8 @@ import {
   portions,
   WEEKDAYS_SHORT,
 } from '../modules/food/labels.ts'
+import { kcalDayText, kcalJudge, kcalSpan, type JudgedDay, type KcalSpan } from '../modules/food/kcalDays.ts'
+import { kcalBasisText } from '../modules/food/kcalNorm.ts'
 import {
   activeNorms,
   applyNorm,
@@ -52,6 +54,7 @@ import { weekdayDishes, weekdayLineText, weekdayWindowText, type Weekdays } from
 import { BarChart, MiniBars } from '../shared/ui/BarChart.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { useToday } from '../shared/ui/useToday.ts'
+import { KcalNormRow } from './KcalNorm.tsx'
 import { Month, ViewToggle } from './Month.tsx'
 
 type Data = Food['data']
@@ -157,13 +160,16 @@ function WeekBody({ monday, today, data }: { monday: DateStr; today: DateStr; da
   const index = indexDays(data.intake, dishes)
   const skips = periodSkips(data.skips, data.intake, summary.period)
   const weekdays = weekdayDishes(data.intake, dishes, monday, today)
+  // Норма калорий (Р-83): ни в одном дне недели не было — строк о ней нет.
+  const judge = kcalJudge(data, dishes, today)
+  const kcal = kcalSpan(judge, summary.period, today)
 
   return (
     <>
       {error && <p className="error">{error}</p>}
       <p className="lead">{loggedText(summary)}</p>
       <SkipsBlock skips={skips} />
-      <NormsBlock monday={monday} today={today} data={data} index={index} save={save} />
+      <NormsBlock monday={monday} today={today} data={data} index={index} kcal={kcal} save={save} />
       {summary.records > 0 && (
         <>
           <DaysBlock summary={summary} />
@@ -173,7 +179,12 @@ function WeekBody({ monday, today, data }: { monday: DateStr; today: DateStr; da
       )}
       {/* Окно — восемь недель: пустая неделя блока не прячет. */}
       <WeekdaysBlock weekdays={weekdays} />
-      {summary.records > 0 && <KcalBlock summary={summary} />}
+      {summary.records > 0 && (
+        <KcalBlock
+          summary={summary}
+          days={kcal === null ? [] : summary.days.filter((day) => !day.future).map((day) => judge(day.date))}
+        />
+      )}
     </>
   )
 }
@@ -208,27 +219,32 @@ function NormsBlock({
   today,
   data,
   index,
+  kcal,
   save,
 }: {
   monday: DateStr
   today: DateStr
   data: Data
   index: DayIndex
+  /** Дни недели в норме калорий; нормы не было — null. */
+  kcal: KcalSpan | null
   save: Save
 }) {
   const [editing, setEditing] = useState<string | null>(null)
   const norms = activeNorms(data.norms)
   const names = new Map(data.categories.map((category) => [category.id, category.name]))
+  const count = norms.length + (kcal === null ? 0 : 1)
 
   return (
-    <Fold id="week:norms" title="Нормы" summary={`${norms.length} ${plural(norms.length, FORMS.norm)}`}>
+    <Fold id="week:norms" title="Нормы" summary={`${count} ${plural(count, FORMS.norm)}`}>
       {norms.length === 0 && editing !== 'new' && (
         <p className="muted">
-          Норм пока нет. Норма — сколько дней в неделю бывает набор категорий: «сладкое — не больше четырёх
-          дней», «овощи — не меньше пяти».
+          {kcal === null ? 'Норм пока нет' : 'Норм по категориям пока нет'}. Норма — сколько дней в неделю бывает
+          набор категорий: «сладкое — не больше четырёх дней», «овощи — не меньше пяти».
         </p>
       )}
       <ul className="plain">
+        {kcal && <KcalNormRow span={kcal} records={data.meals} />}
         {norms.map((norm, at) =>
           editing === norm.id ? (
             <li key={norm.id}>
@@ -609,13 +625,34 @@ function WeekdaysBlock({ weekdays }: { weekdays: Weekdays }) {
   )
 }
 
-/** Калории в среднем за день учёта, с основанием (Р-01). */
-function KcalBlock({ summary }: { summary: WeekSummary }) {
+/**
+ * Калории в среднем за день учёта, с основанием (Р-01). Норма калорий на
+ * неделе была — под средним дни строками (Р-83): число, исход, основание;
+ * тап — день на «Сегодня». Без цвета (Р-23).
+ */
+function KcalBlock({ summary, days }: { summary: WeekSummary; days: JudgedDay[] }) {
   const text = weekKcalText(summary.kcal, summary.logged)
   if (!text) return null
   return (
     <Fold id="week:kcal" title="Калории" summary={`по ${summary.kcal.counted} из ${summary.kcal.total} ${plural(summary.kcal.total, ['записи', 'записей', 'записей'])}`} folded>
       <p>{text.charAt(0).toUpperCase() + text.slice(1)}</p>
+      {days.length > 0 && (
+        <ul className="plain week-kcal">
+          {days.map((each, index) => {
+            const basis = kcalBasisText(each.day.sum)
+            return (
+              <li key={each.date}>
+                <a href={dayHref(each.date)}>
+                  <span>
+                    <span className="week-kcal__day">{WEEKDAYS_SHORT[index]}</span> {kcalDayText(each)}
+                  </span>{' '}
+                  {basis && <span className="muted">{basis}</span>}
+                </a>
+              </li>
+            )
+          })}
+        </ul>
+      )}
       <p className="muted">Калории справочные: считаются только у блюд, где калорийность известна.</p>
     </Fold>
   )

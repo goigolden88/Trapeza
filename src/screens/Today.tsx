@@ -266,7 +266,7 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
         <Usual today={today} current={current} mains={mains} data={data} dishes={dishes} save={save} onNote={setNote} />
       )}
       {kcalNorm && !quiet && (
-        <KcalBlock day={day} today={today} rules={kcalNorm} records={dayRecords} data={data} dishes={dishes} mains={mains} />
+        <KcalBlock day={day} today={today} rules={kcalNorm} records={dayRecords} data={data} dishes={dishes} />
       )}
       <DayTemplates
         day={day}

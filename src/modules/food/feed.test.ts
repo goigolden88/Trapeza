@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { monthPeriod } from '../../shared/core/dates.ts'
 import { filterFeed } from '../../shared/core/feed.ts'
-import type { Category, Dish, Intake } from '../../app/model.ts'
-import { dayDetail, dayLink, intakeFeed, intakeMarkdown, mealsLine, MISSING_DISH } from './feed.ts'
+import type { Category, Dish, Intake, Norm } from '../../app/model.ts'
+import {
+  COMPARE_WEEKS,
+  dayDetail,
+  dayLink,
+  intakeFeed,
+  intakeMarkdown,
+  mealsLine,
+  MISSING_DISH,
+  type MarkdownData,
+} from './feed.ts'
+import { createKcalNorm } from './kcalNorm.ts'
 
 const at = '2026-09-16T10:00:00.000Z'
 const TODAY = '2026-09-17'
@@ -89,17 +99,43 @@ describe('строка ленты на день', () => {
   })
 })
 
+/** Данные выгрузки: остальные хранилища пусты, пока тест не скажет иначе. */
+function stored(intake: readonly Intake[], more: Partial<MarkdownData> = {}): MarkdownData {
+  return { intake, dishes, categories, norms: [], meals: [], skips: [], ...more }
+}
+
+/** Строки таблицы «По неделям», без шапки и черты. */
+function weekRows(text: string): string[] {
+  return text
+    .split('\n')
+    .filter((line) => line.startsWith('| '))
+    .slice(2)
+    .map((line) => line.replace(/\s/g, ' '))
+}
+
 describe('раздел markdown', () => {
   const april = [eaten('2026-04-01', 'breakfast', 'каша', { note: '*сладкая* с [ягодами]' })]
 
-  it('месяц с итогом и основанием, день с порциями, приёмы подпунктами; от старых к новым', () => {
-    const text = intakeMarkdown([...april, ...march], dishes)
+  it('недели таблицей, месяц с итогом и основанием, день с порциями и калориями, приёмы подпунктами; от старых к новым', () => {
+    const text = intakeMarkdown(stored([...april, ...march]), '2026-04-01')
     expect(text.split('\n')).toEqual([
+      '### По неделям',
+      '',
+      'Недели — целиком, с понедельника по воскресенье.',
+      '',
+      '| Неделя | Дни учёта | Ккал в день учёта |',
+      '| --- | --- | --- |',
+      '| 2–8 марта 2026 | 1 из 7 | 200 ккал по 1 из 5 записей |',
+      '| 9–15 марта 2026 | записей нет | — |',
+      '| 16–22 марта 2026 | записей нет | — |',
+      '| 23–29 марта 2026 | записей нет | — |',
+      '| 30 марта – 5 апреля 2026, идёт | 1 из 3 | 200 ккал по 1 из 1 записи |',
+      '',
       '### Март 2026',
       '',
       'Учёт в 1 дне · 6,5 порции · 5 записей · 200 ккал по 1 из 5 записей',
       '',
-      '- 02.03, пн — 6,5 порции',
+      '- 02.03, пн — 6,5 порции · 200 ккал по 1 из 5 записей',
       '  - Завтрак: Каша, Компот ×2',
       '  - Обед: Суп 450 г (14:40)',
       '  - Ужин: Торт (у мамы)',
@@ -109,18 +145,29 @@ describe('раздел markdown', () => {
       '',
       'Учёт в 1 дне · 1 порция · 1 запись · 200 ккал по 1 из 1 записи',
       '',
-      '- 01.04, ср — 1 порция',
+      '- 01.04, ср — 1 порция · 200 ккал по 1 из 1 записи',
       '  - Завтрак: Каша (\\*сладкая\\* с \\[ягодами\\])',
     ])
   })
 
+  it('калории у дня — с основанием; не известны ни у одной — без них (Р-83)', () => {
+    const lines = intakeMarkdown(
+      stored([eaten('2026-05-04', 'lunch', 'каша', { portions: 8 }), eaten('2026-05-04', 'lunch', 'суп'), eaten('2026-05-05', 'lunch', 'суп')]),
+      '2026-05-05',
+    )
+      .split('\n')
+      .map((line) => line.replace(/\s/g, ' '))
+    expect(lines).toContain('- 04.05, пн — 9 порций · 1 600 ккал по 1 из 2 записей')
+    expect(lines).toContain('- 05.05, вт — 1 порция')
+  })
+
   it('за период — только его дни; кривая дата в период не попадает, за всё время — в конце', () => {
     const crooked = eaten('когда-то', 'lunch', 'компот')
-    const period = intakeMarkdown([...april, ...march, crooked], dishes, monthPeriod('2026-04'))
+    const period = intakeMarkdown(stored([...april, ...march, crooked]), TODAY, monthPeriod('2026-04'))
     expect(period).toContain('### Апрель 2026')
-    expect(period).not.toContain('Март')
+    expect(period).not.toContain('### Март')
     expect(period).not.toContain('Дата не разобрана')
-    const all = intakeMarkdown([...april, ...march, crooked], dishes)
+    const all = intakeMarkdown(stored([...april, ...march, crooked]), TODAY)
     expect(all.split('\n').slice(-4)).toEqual(['### Дата не разобрана', '', '- «когда-то» — 1 порция', '  - Обед: Компот'])
   })
 
@@ -131,7 +178,7 @@ describe('раздел markdown', () => {
       eaten('2026-05-04', 'lunch', 'кофе', { rating: 2 }),
       eaten('2026-05-04', 'dinner', 'кофе', { rating: 7, note: 'на вокзале' }),
     ]
-    const lines = intakeMarkdown(day, [coffee]).split('\n')
+    const lines = intakeMarkdown(stored(day, { dishes: [coffee] }), TODAY).split('\n')
     expect(lines).toContain('  - Завтрак: Кофе (09:30, ★5, у дома)')
     expect(lines).toContain('  - Обед: Кофе (★2)')
     expect(lines).toContain('  - Ужин: Кофе (на вокзале)')
@@ -145,15 +192,86 @@ describe('раздел markdown', () => {
       eaten('2026-05-04', 'dinner', 'кофе', { place: 7 as unknown as string }),
       eaten('2026-05-04', 'snack', 'кофе', { place: ' ' }),
     ]
-    const lines = intakeMarkdown(day, [coffee]).split('\n')
+    const lines = intakeMarkdown(stored(day, { dishes: [coffee] }), TODAY).split('\n')
     expect(lines).toContain('  - Завтрак: Кофе (09:30, ★5, Кофейня у дома, с молоком)')
     expect(lines).toContain('  - Обед: Кофе (Бар \\*Угол\\*)')
     expect(lines).toContain('  - Ужин: Кофе')
     expect(lines).toContain('  - Перекус: Кофе')
   })
 
-  it('записей нет — так и сказано', () => {
-    expect(intakeMarkdown([], dishes)).toBe('Записей нет.')
-    expect(intakeMarkdown(march, dishes, monthPeriod('2026-05'))).toBe('Записей нет.')
+  it('записей нет — так и сказано; до первой записи — тоже', () => {
+    expect(intakeMarkdown(stored([]), TODAY)).toBe('Записей нет.')
+    expect(intakeMarkdown(stored([]), TODAY, monthPeriod('2026-05'))).toBe('Записей нет.')
+    expect(intakeMarkdown(stored(march), TODAY, monthPeriod('2026-01'))).toBe('Записей нет.')
+  })
+})
+
+describe('«По неделям» — таблица для сравнения (Р-83)', () => {
+  const week = { from: '2026-09-11', to: TODAY }
+  // Записи с июля: недель до конца периода больше восьми. 17 сентября — четверг.
+  const long = ['2026-07-01', '2026-08-04', '2026-09-08', '2026-09-15'].map((date) => eaten(date, 'lunch', 'каша'))
+
+  it('за 7 дней — восемь недель, перерыв посередине назван; под заголовком — что шире периода', () => {
+    const text = intakeMarkdown(stored(long), TODAY, week)
+    expect(weekRows(text)).toEqual([
+      '| 27 июля – 2 августа 2026 | записей нет | — |',
+      '| 3–9 августа 2026 | 1 из 7 | 200 ккал по 1 из 1 записи |',
+      '| 10–16 августа 2026 | записей нет | — |',
+      '| 17–23 августа 2026 | записей нет | — |',
+      '| 24–30 августа 2026 | записей нет | — |',
+      '| 31 августа – 6 сентября 2026 | записей нет | — |',
+      '| 7–13 сентября 2026 | 1 из 7 | 200 ккал по 1 из 1 записи |',
+      '| 14–20 сентября 2026, идёт | 1 из 4 | 200 ккал по 1 из 1 записи |',
+    ])
+    expect(COMPARE_WEEKS).toBe(8)
+    expect(text).toContain('таблица шире выбранного периода')
+    // Дни — по-прежнему только за период.
+    expect(text).toContain('- 15.09, вт')
+    expect(text).not.toContain('- 08.09')
+  })
+
+  it('период длиннее восьми недель — все его недели; до первой записи недель нет', () => {
+    const rows = weekRows(intakeMarkdown(stored(long), TODAY, { from: '2026-06-01', to: TODAY }))
+    expect(rows).toHaveLength(12)
+    expect(rows[0]).toContain('29 июня – 5 июля 2026')
+  })
+
+  it('прошлый период — недели до его конца, а не до сегодня; недели целиком', () => {
+    const rows = weekRows(intakeMarkdown(stored(long), TODAY, { from: '2026-08-05', to: '2026-08-06' }))
+    expect(rows).toHaveLength(6)
+    expect(rows[rows.length - 1]).toBe('| 3–9 августа 2026 | 1 из 7 | 200 ккал по 1 из 1 записи |')
+  })
+
+  it('в периоде записей нет, а история есть — таблица есть, дней нет', () => {
+    const text = intakeMarkdown(stored(long), TODAY, { from: '2026-08-20', to: '2026-08-26' })
+    expect(weekRows(text)).toHaveLength(8)
+    expect(text).not.toContain('\n- ')
+    expect(text.endsWith('\n\nЗа выбранный период записей нет.')).toBe(true)
+  })
+
+  it('нормы — словами экрана: недельная с правилом в шапке, калории — дни и правило; смена нормы названа', () => {
+    const sweet: Norm = { id: 'n', updatedAt: at, name: 'Сладкое | торт', categoryIds: ['cat:сладости'], maxDays: 1, order: 0 }
+    const intake = [
+      ...long,
+      // Неделя 7–13: торт дважды; у каши 8 порций — 1 600 ккал.
+      eaten('2026-09-09', 'lunch', 'торт'),
+      eaten('2026-09-10', 'lunch', 'торт'),
+      eaten('2026-09-11', 'lunch', 'каша', { portions: 8 }),
+    ]
+    const meals = [createKcalNorm({ min: 200 }, '2026-09-08', at), createKcalNorm({ min: 1500 }, '2026-09-11', at)]
+    const text = intakeMarkdown(stored(intake, { norms: [sweet], meals }), TODAY, week)
+    expect(text).toContain('| Неделя | Дни учёта | Ккал в день учёта | Дни в норме калорий | Сладкое \\| торт: не больше 1 дня |')
+    expect(weekRows(text).slice(-3)).toEqual([
+      '| 31 августа – 6 сентября 2026 | записей нет | — | — | — |',
+      '| 7–13 сентября 2026 | 4 из 7 | 450 ккал по 2 из 4 записей | в норме 2 дня из 2 · 2 не ясны (норма менялась) | 2 дня при пределе 1 |',
+      '| 14–20 сентября 2026, идёт | 1 из 4 | 200 ккал по 1 из 1 записи | ясных дней нет · 1 не ясен (не меньше 1 500 ккал в день) | 0 дней при пределе 1 |',
+    ])
+    expect(weekRows(text)[1]).toBe('| 3–9 августа 2026 | 1 из 7 | 200 ккал по 1 из 1 записи | нормы не было | 0 дней при пределе 1 |')
+  })
+
+  it('ккал не известны ни у одной записи недели — так и сказано, без нуля', () => {
+    expect(weekRows(intakeMarkdown(stored([eaten('2026-09-15', 'lunch', 'торт')]), TODAY, week))).toEqual([
+      '| 14–20 сентября 2026, идёт | 1 из 4 | ккал не известны ни у одной из 1 записи |',
+    ])
   })
 })

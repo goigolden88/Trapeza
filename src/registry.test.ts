@@ -199,7 +199,8 @@ describe('лента и markdown — Этап 5', () => {
   it('markdown: шапка «Трапезы», раздел на вид; период назван в шапке и отбирает дни', () => {
     const all = markdownExport(withMarch(), '2026-09-17')
     expect(all.startsWith('# Трапеза\n\nВыгрузка от 17.09.2026.')).toBe(true)
-    expect(all).toContain('## Еда\n\n### Февраль 2026')
+    expect(all).toContain('## Еда\n\n### По неделям')
+    expect(all).toContain('\n### Февраль 2026\n')
     expect(all).toContain('### Март 2026')
     expect(all).not.toContain('Период:')
     expect(all).not.toContain('Разделы:')
