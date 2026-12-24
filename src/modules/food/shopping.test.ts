@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Dish, Ingredient, Intake, Unit } from '../../app/model.ts'
+import { createCook, weekDishes, type WeekDish } from './cook.ts'
 import {
   arrangeLines,
   assumedText,
@@ -9,6 +10,7 @@ import {
   fewText,
   groupTitle,
   groupTotal,
+  leftOutText,
   lineAmount,
   lineKey,
   lineQuantity,
@@ -16,6 +18,10 @@ import {
   notAtHomeText,
   periodChip,
   periodTitle,
+  PICKED_DAYS,
+  pickedDishText,
+  pickedShopping,
+  pickedTitle,
   productKey,
   quantityText,
   readKeys,
@@ -24,6 +30,8 @@ import {
   shoppingList,
   shoppingText,
   shoppingWindow,
+  usualTitle,
+  type PickedShopping,
   type Shopping,
   type ShoppingGroup,
   type ShoppingLine,
@@ -402,6 +410,108 @@ describe('итог отдела', () => {
     // 14 дней: гречка 1 120 — «1,2 кг», пшено 840; 1 200 + 840 = 2 040 → 2,1 кг.
     expect(flat(list, 14)).toEqual(['— Гречка 1,2 кг', '— Пшено 840 г'])
     expect(groupTotal(grocery, 14, none)).toBe('2,1 кг')
+  })
+})
+
+describe('«На выбранное» — порции блюд недели × состав (Р-82)', () => {
+  const SINCE = '2026-12-17T10:00:00.000Z'
+  const none = new Set<string>()
+
+  /** Список недели из выбора «блюдо — порции», через `weekDishes`, как на экране. */
+  function picked(picks: [Dish, number][], extra: Dish[] = [], intake: Intake[] = []): WeekDish[] {
+    const records = picks.map(([each, count], at) => createCook(each.id, count, SINCE.replace('10:00', `10:0${at}`)))
+    return weekDishes(records, intake, mapOf([...picks.map(([each]) => each), ...extra]), TODAY)
+  }
+
+  const rows = (list: PickedShopping) =>
+    shoppingText(list.groups, PICKED_DAYS, none).split('\n').filter((row) => row.startsWith('— '))
+
+  const borsch = dish('Борщ', [
+    { product: 'Свёкла', amount: 100, unit: 'g', aisle: 'produce' },
+    { product: 'Сметана', amount: 20, unit: 'g', aisle: 'dairy' },
+  ])
+  const syrniki = dish('Сырники', [
+    { product: 'Творог', amount: 180, unit: 'g', aisle: 'dairy' },
+    { product: 'сметана', amount: 30, unit: 'g', aisle: 'dairy' },
+    { product: 'Яйца', amount: 0.5, unit: 'pcs', aisle: 'dairy' },
+  ])
+
+  it('две порции одного и две другого с общим продуктом — сумма, без записей еды', () => {
+    const list = pickedShopping(picked([[borsch, 2], [syrniki, 2]]))
+    expect(list.dishes.map(pickedDishText)).toEqual(['Борщ — 2 порции', 'Сырники — 2 порции'])
+    expect(rows(list)).toEqual(['— Свёкла 200 г', '— Сметана 100 г', '— Творог 360 г', '— Яйца 1 шт'])
+    expect(groupTotal(list.groups[1] as ShoppingGroup, PICKED_DAYS, none)).toBe('460 г · 1 шт')
+    expect(list.leftOut).toEqual([])
+  })
+
+  it('больше порций — больше продуктов; доля порции — доля продуктов, вверх', () => {
+    expect(rows(pickedShopping(picked([[borsch, 4]])))).toEqual(['— Свёкла 400 г', '— Сметана 80 г'])
+    const half = pickedShopping(picked([[syrniki, 1.5]]))
+    expect(half.dishes.map(pickedDishText)).toEqual(['Сырники — 1,5 порции'])
+    expect(rows(half)).toEqual(['— сметана 50 г', '— Творог 270 г', '— Яйца 1 шт'])
+  })
+
+  it('граммы и миллилитры — врозь', () => {
+    const latte = dish('Латте', [{ product: 'Молоко', amount: 200, unit: 'ml', aisle: 'dairy' }])
+    const pudding = dish('Пудинг', [{ product: 'Молоко', amount: 30, unit: 'g', aisle: 'dairy' }])
+    expect(rows(pickedShopping(picked([[latte, 6], [pudding, 2]])))).toEqual(['— Молоко 60 г', '— Молоко 1,2 л'])
+  })
+
+  it('«по вкусу» — без числа; рядом с тем же продуктом с количеством не пишется', () => {
+    const soup = dish('Суп', [{ product: 'Соль' }, { product: 'Укроп', amount: 5, unit: 'g' }])
+    const salad = dish('Салат', [{ product: 'укроп' }])
+    expect(rows(pickedShopping(picked([[soup, 2], [salad, 3]])))).toEqual(['— Соль', '— Укроп 10 г'])
+  })
+
+  it('блюдо без состава и «[]» — названы, не в списке; продуктов нет ни у одного — список пуст', () => {
+    const cutlet = dish('Котлета')
+    const pizza = dish('Пицца', [])
+    const list = pickedShopping(picked([[cutlet, 2], [borsch, 1], [pizza, 1]]))
+    expect(list.dishes.map((each) => each.dish.name)).toEqual(['Борщ'])
+    expect(list.leftOut).toEqual([
+      { id: cutlet.id, name: 'Котлета', why: 'missing' },
+      { id: pizza.id, name: 'Пицца', why: 'notAtHome' },
+    ])
+    expect(list.leftOut.map(leftOutText)).toEqual([
+      'Котлета — нет состава, не в списке',
+      'Пицца — не готовится дома, не в списке',
+    ])
+    expect(rows(list)).toEqual(['— Свёкла 100 г', '— Сметана 20 г'])
+    expect(pickedShopping(picked([[cutlet, 2], [pizza, 1]]))).toMatchObject({ dishes: [], groups: [], home: [] })
+  })
+
+  it('слитое блюдо — под живым, его составом', () => {
+    const merged = dish('борщ ', [{ product: 'Капуста', amount: 1, unit: 'pcs' }], { id: 'dish:борщ-2', deleted: true, movedTo: borsch.id })
+    const list = pickedShopping(picked([[merged, 3]], [borsch]))
+    expect(list.dishes.map(pickedDishText)).toEqual(['Борщ — 3 порции'])
+    expect(rows(list)).toEqual(['— Свёкла 300 г', '— Сметана 60 г'])
+  })
+
+  it('блюдо съедено — ушло и отсюда', () => {
+    const week = picked([[borsch, 2], [syrniki, 2]], [], [eat(TODAY, borsch.id)])
+    expect(pickedShopping(week).dishes.map((each) => each.dish.name)).toEqual(['Сырники'])
+  })
+
+  it('«всегда дома» — из списка в свой блок', () => {
+    const list = pickedShopping(picked([[borsch, 2], [syrniki, 2]]), new Set([productKey('Сметана')]))
+    expect(rows(list)).toEqual(['— Свёкла 200 г', '— Творог 360 г', '— Яйца 1 шт'])
+    expect(list.home).toEqual([{ key: 'сметана', product: 'Сметана' }])
+  })
+
+  it('«куплено» — общее с «Как обычно»: ключ строки один', () => {
+    const usual = shoppingList([eat('2026-11-16', borsch.id)], mapOf([borsch]), TODAY)
+    const list = pickedShopping(picked([[borsch, 2]]))
+    const keys = (groups: ShoppingGroup[]) => groups.flatMap((each) => each.lines.map((line) => line.key))
+    expect(keys(list.groups)).toEqual(keys(usual.groups))
+  })
+
+  it('«Поделиться» — «Покупки: Борщ, Сырники» без купленного; блюдо без состава в заголовок не идёт', () => {
+    const list = pickedShopping(picked([[borsch, 2], [dish('Котлета'), 1], [syrniki, 2]]))
+    const bought = new Set([lineKey('Свёкла', 'g'), lineKey('Яйца', 'pcs')])
+    expect(shoppingText(list.groups, PICKED_DAYS, bought, pickedTitle(list.dishes))).toBe(
+      ['Покупки: Борщ, Сырники', '', 'Молочное и яйца — 460 г', '— Сметана 100 г', '— Творог 360 г'].join('\n'),
+    )
+    expect(usualTitle(7)).toBe('Покупки на неделю')
   })
 })
 

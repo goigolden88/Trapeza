@@ -303,7 +303,33 @@ const SCREENS = [
       [choose('category-move-target', 'Каши'), fieldFits('category-move-target')],
     ],
   },
-  { name: 'shopping', route: '/shopping', title: 'Покупки', ready: exists('.shop-item') },
+  // «На выбранное» (Р-82) открыто само: в демо на неделю выбран куриный суп.
+  { name: 'shopping', route: '/shopping', title: 'Покупки', ready: `${exists('.shop-pick')} && ${exists('.shop-item')}` },
+  { name: 'shopping-usual', route: '/shopping?v=usual', title: 'Покупки', ready: `${exists('.shop__basis')} && ${exists('.shop-item')}` },
+  {
+    // Выбраны ещё плов и лазанья: у неё нет состава — названа строкой, а не порциями.
+    name: 'shopping-picked',
+    route: '/shopping?v=cook',
+    title: 'Покупки',
+    ready: `${exists('.cook__week')} && ${exists('.cook__ideas .cook__row')}`,
+    steps: [
+      [tap('.cook__ideas .cook__pick'), `document.querySelectorAll('.cook__week .cook__row').length === 2`],
+      [tap('.fold__btn', 'Есть рецепт, но ещё не ели'), `document.querySelectorAll('.cook__pick').length === 1`],
+      [tap('.cook__pick'), `document.querySelectorAll('.cook__week .cook__row').length === 3`],
+      [tap('.shop-views .chip', 'Покупки'), `document.querySelectorAll('.shop-pick').length === 2 && ${exists('.shop-picks .shop__dish')}`],
+    ],
+  },
+  {
+    // Выбранного нет: «Как обычно» без чипов вида и ссылка «Выбрать блюда на неделю».
+    name: 'shopping-none',
+    route: '/shopping?v=cook',
+    title: 'Покупки',
+    ready: exists('.cook__week'),
+    steps: [
+      [tap('.cook__drop'), `!${exists('.cook__week')}`],
+      [tap('.shop-views .chip', 'Покупки'), `${exists('.shop__choose')} && ${exists('.shop-item')}`],
+    ],
+  },
   {
     name: 'shopping-grams',
     route: '/dishes',
@@ -316,7 +342,7 @@ const SCREENS = [
       [clear('dish-portionGrams'), `document.querySelector('.cat__body [name="dish-portionGrams"]').value === ''`],
       [tap('.cat__body button[type="submit"]', 'Сохранить'), `!${exists('.cat__body')}`],
       [
-        () => run(`location.hash = '/shopping'`),
+        () => run(`location.hash = '/shopping?v=usual'`),
         `${exists('.shop-item')} && [...document.querySelectorAll('.fold__btn')].some((el) => /в граммах без веса порции/.test(el.textContent))`,
       ],
     ],
@@ -594,8 +620,8 @@ const MEASURE = `(() => {
     if (box.height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - box.height) })
   }
 
-  // Блок «Калории», «Заполнить с ИИ», «Как обычно?», карточка после перерыва и «Что приготовить»: кнопки, поля и ссылки — под палец.
-  for (const el of root.querySelectorAll('.kcal a, .kcal button, .kcal input, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .cook button, .cook input, .cook__fill')) {
+  // Блок «Калории», «Заполнить с ИИ», «Как обычно?», карточка после перерыва, «Покупки» на выбранное и «Что приготовить»: кнопки, поля и ссылки — под палец.
+  for (const el of root.querySelectorAll('.kcal a, .kcal button, .kcal input, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose,.cook button, .cook input, .cook__fill')) {
     const { height } = el.getBoundingClientRect()
     if (visible(el) && height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - height) })
   }

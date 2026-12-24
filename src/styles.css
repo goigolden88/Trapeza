@@ -1177,12 +1177,15 @@ span.plan-item__text {
 
 /* ─── Что приготовить (Р-81) ─────────────────────────────────────────────── */
 
-/* Переключатель «Покупок»: высота под палец; ниже — чипы периода, с отступом. */
-.shop-views {
+/* Переключатели «Покупок» — вид экрана и вид списка (Р-82): высота под палец;
+   ниже — следующие чипы, с отступом. */
+.shop-views,
+.shop-kinds {
   margin-bottom: 0.75rem;
 }
 
-.shop-views .chip {
+.shop-views .chip,
+.shop-kinds .chip {
   min-height: 44px;
 }
 
@@ -1331,7 +1334,25 @@ span.plan-item__text {
   font-size: 13px;
 }
 
-/* Блюдо без состава — ссылка на «Блюда» с поиском: под палец. */
+/* «На выбранное» (Р-82): блюдо с порциями и «−», «+» справа. Длинное название
+   переносится по словам, кнопки остаются на месте. */
+.shop-pick {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.shop-pick__text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+/* Блюдо без состава — ссылка на «Блюда» с поиском, «Выбрать блюда на неделю» —
+   на «Что приготовить»: под палец. */
+.shop__choose,
 .shop__dish {
   display: flex;
   align-items: center;

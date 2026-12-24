@@ -39,7 +39,8 @@ type Change = (records: readonly SharedRecord[]) => CookPick[]
  * под ним — свои блюда, которые ели не раз, но давно. Вводить ничего не надо:
  * кого показать и в каком порядке, решает `modules/food/cook.ts`.
  *
- * Список недели — общий на все устройства: это записи, а не настройка.
+ * Список недели — общий на все устройства: это записи, а не настройка. По нему
+ * «Покупки» считают «На выбранное» (Р-82).
  */
 export function Cook({ food, today, header }: { food: Food; today: DateStr; header: ReactNode }) {
   const [query, setQuery] = useState('')
@@ -248,6 +249,28 @@ function Reading({ dish }: { dish: Dish }) {
   )
 }
 
+/** «−» и «+» у порций блюда недели — здесь и на «Покупках», в «На выбранное» (Р-82). */
+export function StepButton({
+  name,
+  direction,
+  onStep,
+}: {
+  name: string
+  direction: 1 | -1
+  onStep: (direction: 1 | -1) => void
+}) {
+  return (
+    <button
+      type="button"
+      className="icon-btn"
+      aria-label={`${name}: ${direction === 1 ? 'больше' : 'меньше'} на половину`}
+      onClick={() => onStep(direction)}
+    >
+      {direction === 1 ? '+' : '−'}
+    </button>
+  )
+}
+
 /** Порции блюда недели — шагом, как у записи еды, — и «Убрать». */
 function Portions({
   week,
@@ -261,13 +284,9 @@ function Portions({
   const { name } = week.dish
   return (
     <div className="cook__portions">
-      <button type="button" className="icon-btn" aria-label={`${name}: меньше на половину`} onClick={() => onStep(-1)}>
-        −
-      </button>
+      <StepButton name={name} direction={-1} onStep={onStep} />
       <span className="cook__count">{portions(week.portions)}</span>
-      <button type="button" className="icon-btn" aria-label={`${name}: больше на половину`} onClick={() => onStep(1)}>
-        +
-      </button>
+      <StepButton name={name} direction={1} onStep={onStep} />
       <button type="button" className="link-btn cook__drop" aria-label={`Убрать: ${name}`} onClick={onDrop}>
         Убрать
       </button>

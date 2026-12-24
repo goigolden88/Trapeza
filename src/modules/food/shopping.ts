@@ -1,7 +1,9 @@
 /**
- * «Покупки» (Р-67): что купить на период — из того, что обычно ем.
+ * «Покупки»: что купить. Два вида: «На выбранное» (Р-82) — целые порции блюд
+ * «На эту неделю» × состав, `pickedShopping`; «Как обычно» (Р-67) — на период
+ * из того, что обычно ем, `shoppingList`. Сложение по составу и отделы — общие.
  *
- * Без ИИ: средняя частота блюд за `SHOPPING_WEEKS` последних полных недель
+ * «Как обычно» — без ИИ: средняя частота блюд за `SHOPPING_WEEKS` последних полных недель
  * с записями (Р-71) × состав блюда (Р-66), суммы по продукту и единице,
  * группы по отделам магазина. Кафе, фастфуд (`ingredients: []`) и блюда без
  * состава в список не входят — итог называет, сколько их (Р-01).
@@ -13,7 +15,8 @@
 import { addDays, formatPeriod, isDateStr, plural, weekStart, type DateStr, type Period } from '../../shared/core/dates.ts'
 import type { Aisle, Dish, Intake, Unit } from '../../app/model.ts'
 import { AISLE_NAMES, AISLES, DEFAULT_AISLE, UNIT_NAMES, UNITS } from './ingredients.ts'
-import { FORMS, formatNumber } from './labels.ts'
+import type { WeekDish } from './cook.ts'
+import { FORMS, formatNumber, portions } from './labels.ts'
 import { normName } from './names.ts'
 import { WEEK_DAYS } from './norms.ts'
 import { recordPortions } from './summary.ts'
@@ -158,83 +161,52 @@ const capital = (text: string) => (text !== text.toLocaleLowerCase('ru') && text
 /** Написание при равной частоте: с заглавной, затем по алфавиту. */
 const bySpelling = (a: string, b: string) => capital(b) - capital(a) || byName(a, b)
 
-/**
- * Список покупок (Р-67). Каждая живая запись окна даёт порции записи
- * (`recordPortions`, Р-18; блюдо — живое по цепочке слияний, Р-12) × количество
- * каждой строки состава. Сумма по продукту и единице делится на дни учёта:
- * забытые в учёте дни список не занижают. Продукт «по вкусу» — строкой без
- * числа, если того же продукта нет с количеством. Написание и отдел — самые
- * частые среди строк состава блюд окна; отдела нет ни у одной — «Прочее».
- * Продукты из `home` уходят из списка в `home`. Граммы без веса порции — одна
- * порция: такие записи блюд с составом названы в `assumed` (Р-01).
- */
-export function shoppingList(
-  intake: readonly Intake[],
-  dishes: ReadonlyMap<string, Dish>,
-  today: DateStr,
-  home: ReadonlySet<string> = new Set(),
-): Shopping {
-  const found = shoppingWindow(intake, today)
-  const window = found?.period ?? null
-  const days =new Set<DateStr>()
-  const tallies = new Map<string, Tally>()
-  const products = new Map<string, Product>()
-  const notAtHome = new Set<string>()
-  const missing = new Map<string, string>()
-  const assumedDishes = new Map<string, string>()
-  let assumedRecords = 0
-  // Написание и отдел считаются по строкам состава, а не по записям: блюдо — один раз.
-  const seen = new Set<string>()
+/** Что набралось по составам блюд — общее для «Как обычно» и «На выбранное». */
+type Basket = {
+  tallies: Map<string, Tally>
+  products: Map<string, Product>
+  /** Блюда, чьи строки состава уже дали написание и отдел. */
+  seen: Set<string>
+}
 
-  for (const record of intake) {
-    if (!window || record.deleted || !isDateStr(record.date) || record.date < window.from || record.date > window.to) continue
-    days.add(record.date)
-    const dish = liveDish(dishes, record.dishId)
-    if (!dish) {
-      missing.set(record.dishId, record.dishId)
-      continue
+const emptyBasket = (): Basket => ({ tallies: new Map(), products: new Map(), seen: new Set() })
+
+/** Порции блюда × каждая строка его состава — в корзину, по продукту и единице. */
+function addPortions({ tallies, products, seen }: Basket, dish: Dish, portions: number): void {
+  // Написание и отдел считаются по строкам состава, а не по записям: блюдо — один раз.
+  const first = !seen.has(dish.id)
+  seen.add(dish.id)
+  for (const row of dish.ingredients ?? []) {
+    const measured = row.amount !== undefined && row.amount > 0 && row.unit !== undefined
+    const unit = measured ? row.unit : undefined
+    const name = productKey(row.product)
+    const key = lineKey(row.product, unit)
+    let tally = tallies.get(key)
+    if (!tally) {
+      tally = { name, total: 0, ...(unit ? { unit } : {}) }
+      tallies.set(key, tally)
     }
-    const ingredients = dish.ingredients
-    if (ingredients === undefined) {
-      missing.set(dish.id, dish.name)
-      continue
+    if (measured) tally.total += (row.amount ?? 0) * portions
+    let product = products.get(name)
+    if (!product) {
+      product = { spellings: new Map(), aisles: new Map(), measured: false }
+      products.set(name, product)
     }
-    if (ingredients.length === 0) {
-      notAtHome.add(dish.id)
-      continue
-    }
-    const { portions, assumed } = recordPortions(record, dish)
-    if (assumed) {
-      assumedRecords += 1
-      assumedDishes.set(dish.id, dish.name)
-    }
-    const first = !seen.has(dish.id)
-    seen.add(dish.id)
-    for (const row of ingredients) {
-      const measured = row.amount !== undefined && row.amount > 0 && row.unit !== undefined
-      const unit = measured ? row.unit : undefined
-      const name = productKey(row.product)
-      const key = lineKey(row.product, unit)
-      let tally = tallies.get(key)
-      if (!tally) {
-        tally = { name, total: 0, ...(unit ? { unit } : {}) }
-        tallies.set(key, tally)
-      }
-      if (measured) tally.total += (row.amount ?? 0) * portions
-      let product = products.get(name)
-      if (!product) {
-        product = { spellings: new Map(), aisles: new Map(), measured: false }
-        products.set(name, product)
-      }
-      if (measured) product.measured = true
-      if (first) {
-        product.spellings.set(row.product, (product.spellings.get(row.product) ?? 0) + 1)
-        if (row.aisle) product.aisles.set(row.aisle, (product.aisles.get(row.aisle) ?? 0) + 1)
-      }
+    if (measured) product.measured = true
+    if (first) {
+      product.spellings.set(row.product, (product.spellings.get(row.product) ?? 0) + 1)
+      if (row.aisle) product.aisles.set(row.aisle, (product.aisles.get(row.aisle) ?? 0) + 1)
     }
   }
+}
 
-  const logged = days.size
+/**
+ * Корзина → отделы. Сумма делится на `days`. Продукт «по вкусу» — строкой без
+ * числа, если того же продукта нет с количеством. Написание и отдел — самые
+ * частые среди строк состава; отдела нет ни у одной — «Прочее». Продукты из
+ * `home` уходят из списка в `home`.
+ */
+function basketGroups({ tallies, products }: Basket, days: number, home: ReadonlySet<string>): Pick<Shopping, 'groups' | 'home'> {
   const byAisle = (a: Aisle, b: Aisle) => AISLES.indexOf(a) - AISLES.indexOf(b)
 
   const lines: ShoppingLine[] = []
@@ -250,7 +222,7 @@ export function shoppingList(
     }
     if (tally.unit !== undefined) {
       line.unit = tally.unit
-      line.perDay = tally.total / logged
+      line.perDay = tally.total / days
     }
     lines.push(line)
   }
@@ -266,16 +238,103 @@ export function shoppingList(
   const homeLines = new Map<string, string>()
   for (const line of lines) if (home.has(line.home) && !homeLines.has(line.home)) homeLines.set(line.home, line.product)
 
+  return { groups, home: [...homeLines].map(([key, product]) => ({ key, product })) }
+}
+
+/**
+ * Список покупок «Как обычно» (Р-67). Каждая живая запись окна даёт порции
+ * записи (`recordPortions`, Р-18; блюдо — живое по цепочке слияний, Р-12) ×
+ * количество каждой строки состава. Сумма по продукту и единице делится на дни
+ * учёта: забытые в учёте дни список не занижают. Граммы без веса порции — одна
+ * порция: такие записи блюд с составом названы в `assumed` (Р-01).
+ */
+export function shoppingList(
+  intake: readonly Intake[],
+  dishes: ReadonlyMap<string, Dish>,
+  today: DateStr,
+  home: ReadonlySet<string> = new Set(),
+): Shopping {
+  const found = shoppingWindow(intake, today)
+  const window = found?.period ?? null
+  const days = new Set<DateStr>()
+  const basket = emptyBasket()
+  const notAtHome = new Set<string>()
+  const missing = new Map<string, string>()
+  const assumedDishes = new Map<string, string>()
+  let assumedRecords = 0
+
+  for (const record of intake) {
+    if (!window || record.deleted || !isDateStr(record.date) || record.date < window.from || record.date > window.to) continue
+    days.add(record.date)
+    const dish = liveDish(dishes, record.dishId)
+    if (!dish) {
+      missing.set(record.dishId, record.dishId)
+      continue
+    }
+    if (dish.ingredients === undefined) {
+      missing.set(dish.id, dish.name)
+      continue
+    }
+    if (dish.ingredients.length === 0) {
+      notAtHome.add(dish.id)
+      continue
+    }
+    const { portions, assumed } = recordPortions(record, dish)
+    if (assumed) {
+      assumedRecords += 1
+      assumedDishes.set(dish.id, dish.name)
+    }
+    addPortions(basket, dish, portions)
+  }
+
+  const logged = days.size
   return {
     window,
     windowDays: found?.days ?? 0,
     logged,
-    groups,
-    home: [...homeLines].map(([key, product]) => ({ key, product })),
+    ...basketGroups(basket, logged, home),
     notAtHome: notAtHome.size,
     missing: dishRows(missing),
     assumed: { records: assumedRecords, dishes: dishRows(assumedDishes) },
   }
+}
+
+// ─── На выбранное ──────────────────────────────────────────────────────────
+
+/**
+ * Дней у списка «На выбранное»: период тут ни при чём, и количество строки —
+ * всё целиком. Тексты и итоги считают его, как «Как обычно» — на один день.
+ */
+export const PICKED_DAYS = 1
+
+/** Выбранное блюдо, которого в списке нет, и почему: состава нет или не готовится дома. */
+export type LeftOut = MissingDish & { why: 'missing' | 'notAtHome' }
+
+export type PickedShopping = Pick<Shopping, 'groups' | 'home'> & {
+  /** Блюда, на которые список, — в порядке выбора. */
+  dishes: WeekDish[]
+  /** Выбранные, но не в списке, — в порядке выбора. */
+  leftOut: LeftOut[]
+}
+
+/**
+ * Список «На выбранное» (Р-82): порции каждого блюда «На эту неделю»
+ * (`weekDishes`, Р-81) × его состав, сложено по продуктам. История не нужна.
+ */
+export function pickedShopping(week: readonly WeekDish[], home: ReadonlySet<string> = new Set()): PickedShopping {
+  const basket = emptyBasket()
+  const dishes: WeekDish[] = []
+  const leftOut: LeftOut[] = []
+  for (const each of week) {
+    const { id, name, ingredients } = each.dish
+    if (ingredients === undefined || ingredients.length === 0) {
+      leftOut.push({ id, name, why: ingredients === undefined ? 'missing' : 'notAtHome' })
+      continue
+    }
+    dishes.push(each)
+    addPortions(basket, each.dish, each.portions)
+  }
+  return { dishes, leftOut, ...basketGroups(basket, PICKED_DAYS, home) }
 }
 
 /** Строки отдела: некупленные по алфавиту, купленные — в конце своего отдела. */
@@ -408,13 +467,38 @@ export function assumedText(count: number): string {
   return `${count} ${plural(count, FORMS.record)} в граммах без веса порции — ${counted} одной порцией`
 }
 
+/** Основание «На выбранное» (Р-01) — строкой на блюдо: «Борщ — 4 порции». */
+export function pickedDishText({ dish, portions: count }: Pick<WeekDish, 'dish' | 'portions'>): string {
+  return `${dish.name} — ${portions(count)}`
+}
+
+/** «Котлета — нет состава, не в списке». */
+export function leftOutText({ name, why }: LeftOut): string {
+  return `${name} — ${why === 'missing' ? 'нет состава' : 'не готовится дома'}, не в списке`
+}
+
+/** Заголовок текста «Поделиться» у «Как обычно»: «Покупки на неделю». */
+export function usualTitle(days: number): string {
+  return `Покупки ${periodTitle(days)}`
+}
+
+/** То же у «На выбранное»: «Покупки: Борщ, Сырники» — только блюда, на которые список. */
+export function pickedTitle(dishes: readonly Pick<WeekDish, 'dish'>[]): string {
+  return `Покупки: ${dishes.map((each) => each.dish.name).join(', ')}`
+}
+
 /**
- * Текст «Поделиться»: «Покупки на неделю», отделы с итогом, как на экране
+ * Текст «Поделиться»: заголовок, отделы с итогом, как на экране
  * («Бакалея — 600 г», `groupTitle`), строки «— Гречка 600 г». Без купленного;
  * «всегда дома» в `groups` уже нет. Пустой отдел не пишется.
  */
-export function shoppingText(groups: readonly ShoppingGroup[], days: number, bought: ReadonlySet<string>): string {
-  const parts = [`Покупки ${periodTitle(days)}`]
+export function shoppingText(
+  groups: readonly ShoppingGroup[],
+  days: number,
+  bought: ReadonlySet<string>,
+  title: string = usualTitle(days),
+): string {
+  const parts = [title]
   for (const group of groups) {
     const lines = group.lines.filter((line) => !bought.has(line.key))
     if (lines.length === 0) continue
