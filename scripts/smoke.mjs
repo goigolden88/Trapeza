@@ -21,6 +21,10 @@
  * который лежит в `src/` сейчас. Падает с ненулевым кодом, если браузер
  * сообщил об ошибке или проверка не сошлась.
  *
+ * Сценарии идут частями — несколько браузеров разом (`smoke-parts.mjs`), у
+ * каждой части своя пустая база. Состав частей — `PARTS` внизу файла; новый
+ * сценарий вписать туда, иначе прогон упадёт. Одна часть: `npm run smoke -- place`.
+ *
  * Обвязка — из «Делу Время» с d86f0aa как есть (Р-06); сценарий — этого
  * проекта. Проверки прибавляются вместе с экранами, по этапам (Р-16).
  */
@@ -32,6 +36,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { reportPart, runSteps, splitRun } from './smoke-parts.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -60,9 +65,6 @@ const [PREVIOUS_CHANGE, LATEST_CHANGE] = (() => {
 
 /** Адрес собранного приложения. Заполняется, когда поднимется сервер. */
 let APP = ''
-
-/** Свой порт отладки, чтобы не столкнуться с открытым браузером. */
-const DEBUG_PORT = 9333
 
 /**
  * Где искать браузер. Годится любой на Chromium: Chrome, Edge, Chromium.
@@ -106,12 +108,8 @@ function findBrowser() {
  * из vite.config.ts, и держать его копию здесь не нужно.
  */
 async function startServer() {
-  // Собираем сами, а не полагаемся на dist от прошлого раза. Прогон,
-  // который молча проверяет вчерашнюю сборку, хуже отсутствующего:
-  // он показывает зелёное на сломанном коде.
-  await build({ root: ROOT, logLevel: 'warn' })
-
-  const server = await preview({ root: ROOT })
+  // Порт — любой свободный: части идут разом, и рядом может идти другой прогон.
+  const server = await preview({ root: ROOT, preview: { port: 0 } })
   const url = server.resolvedUrls?.local?.[0]
   if (!url) {
     await server.close()
@@ -122,11 +120,12 @@ async function startServer() {
   return server
 }
 
-/** Адрес вкладки в протоколе отладки. */
+/** Адрес вкладки в протоколе отладки. Порт браузер выбирает сам и пишет в профиль. */
 async function pageSocket() {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 120; i++) {
     try {
-      const tabs = await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`).then((r) => r.json())
+      const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]
+      const tabs = await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json())
       const page = tabs.find((tab) => tab.type === 'page')
       if (page) return page.webSocketDebuggerUrl
     } catch {
@@ -649,18 +648,23 @@ function localMonth() {
 /** Базовый адрес сайта (Р-10). С ним согласованы манифест и работник. */
 const BASE = '/Trapeza/'
 
-/**
- * Каркас Этапа 0: сайт по своему адресу, манифест с ярлыком, «Сегодня»,
- * настройки, копия файлом туда и обратно, работа без сети. Любая ошибка
- * в консоли валит прогон.
- */
-async function scenario() {
+/** Начало любой части: страница сообщает об ошибках, скачанное — в профиль. */
+async function listen() {
   await send('Runtime.enable')
   await send('Page.enable')
   // Скачанное — во временный профиль, который удаляется после прогона.
   // Без этого безголовый Chrome клал выгрузку в «Загрузки» человека.
   await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: profile })
+  // Сеть есть — и её события видны: запрос к серверу звонков ловится в любой части (`connect`).
+  await offline(false)
+}
 
+/**
+ * Каркас Этапа 0: сайт по своему адресу, манифест с ярлыком, «Сегодня»,
+ * настройки, копия файлом туда и обратно, блюда и записи. Любая ошибка
+ * в консоли валит прогон.
+ */
+async function scenario() {
   // ─ Манифест и base. Главный тихий риск каркаса: сборка зелёная,
   // страница белая. Проверяется собранное, а не исходник.
   const base = new URL(APP).pathname
@@ -1434,9 +1438,10 @@ async function scenario() {
     JSON.stringify(refilled) === JSON.stringify(['Компот', 'БОРЩ']),
     JSON.stringify(refilled),
   )
+}
 
-  await syncScenario()
-
+/** Работа без сети. После `syncScenario`: семь записей — те, что оставил он. */
+async function offlineScenario() {
   // ─ Service worker: без него нет ни офлайна, ни автообновления.
   const worker = await run(`Promise.race([
     navigator.serviceWorker.ready.then((r) => r.active?.state ?? 'нет'),
@@ -1464,22 +1469,6 @@ async function scenario() {
     /(?:^|\n)(Записи еды\s*\d+)/.exec(offlineAbout)?.[1] ?? '',
   )
   await offline(false)
-
-  await weekScenario()
-  await feedScenario()
-  await markdownScenario()
-  await helpScenario()
-  await repeatScenario()
-  await skipScenario()
-  await clearScenario()
-  await tapsScenario()
-  await removeScenario()
-  await placeScenario()
-  await kcalScenario()
-  await fillScenario()
-  await editScenario()
-  await aroundScenario()
-  await demoScenario()
 }
 
 /**
@@ -1509,6 +1498,17 @@ const inBase = (base, store, work) =>
 /** Сосед, который зовёт, — строкой в общей базе; убирает его конец `demoScenario`. */
 const NEIGHBOUR = 'avto'
 
+/** Кладёт соседа в общую базу; части `demo` он нужен тоже. */
+async function neighbourCalls() {
+  const today = await daysAgo(0)
+  await inBase(
+    'nearby',
+    'apps',
+    `store.put({ key: '${NEIGHBOUR}', value: { name: 'Авто', path: '/Avto/', computedOn: '${today}',
+      attention: [{ label: 'Штрафы не оплачены', count: 1, day: '${today}', link: '/' }] } })`,
+  )
+}
+
 /** Блоки «Сегодня» вокруг записи (Р-87): что на экране и где стоит. */
 const around = () =>
   run(`(() => {
@@ -1530,8 +1530,7 @@ const lowest = (selector) => `Math.min(...[...document.querySelectorAll(${JSON.s
 /**
  * «Рядом» и «В этот день» (Р-87) на настоящей базе: сосед — строкой в общей
  * базе, еда с местом — в это же число прошлого месяца, а числа там нет —
- * прошлого года. Записи за собой убирает; соседа — нет: он нужен демо, где
- * его не должно быть видно.
+ * прошлого года. Записи за собой убирает, соседа оставляет.
  */
 async function aroundScenario() {
   const place = 'Кофейня прогона'
@@ -1543,13 +1542,7 @@ async function aroundScenario() {
     const day = month ? back : new Date(now.getFullYear() - 1, now.getMonth(), now.getDate())
     return [month ? 'Месяц назад' : 'Год назад', day.getFullYear() + '-' + pad(day.getMonth() + 1) + '-' + pad(day.getDate())]
   })()`)
-  const today = await daysAgo(0)
-  await inBase(
-    'nearby',
-    'apps',
-    `store.put({ key: '${NEIGHBOUR}', value: { name: 'Авто', path: '/Avto/', computedOn: '${today}',
-      attention: [{ label: 'Штрафы не оплачены', count: 1, day: '${today}', link: '/' }] } })`,
-  )
+  await neighbourCalls()
   const ids = ['01SMOKETHEN000000000000001', '01SMOKETHEN000000000000002']
   await inBase(
     'trapeza',
@@ -2108,7 +2101,7 @@ async function demoScenario() {
   await go('/')
   await waitFor(TODAY_READY, 'приёмы на «Сегодня» в демо')
   const today = await screen()
-  // Сосед в общей базе есть (`aroundScenario`), а в демо его не видно (Р-87).
+  // Сосед в общей базе есть (`neighbourCalls`), а в демо его не видно (Р-87).
   const monthAgo = await run(`(() => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth() - 1, now.getDate()).getDate() === now.getDate() })()`)
   if (monthAgo) await waitFor(`document.querySelector('.then__row') !== null`, '«В этот день» в демо')
   await settle()
@@ -4650,8 +4643,9 @@ async function unfoldAll() {
  * в свёрнутом. Условие прохода прежнее — ни одной ошибки в консоли.
  *
  * Данные остаются во временном профиле браузера и удаляются вместе с ним.
+ * В `PARTS` не входит — нужен файл; потому и имя не на `…Scenario`.
  */
-async function dataScenario(file) {
+async function dataScreens(file) {
   await send('Runtime.enable')
   await send('Page.enable')
   await send('DOM.enable')
@@ -4802,21 +4796,194 @@ async function dataScenario(file) {
   }
 }
 
+// ─── Начало части ──────────────────────────────────────────────────────────
+
+/**
+ * Кладёт в пустую базу то, что в одной длинной цепочке оставили бы прежние
+ * сценарии, — тем же путём, что у человека, «Восстановить из копии». `sets` —
+ * наборы ниже; запись с тем же id в позднем наборе заменяет прежнюю.
+ */
+async function seed(...sets) {
+  await listen()
+  await open(APP)
+  const at = new Date().toISOString()
+  const days = { today: await daysAgo(0), yesterday: await daysAgo(1), before: await daysAgo(2) }
+  const data = {}
+  let count = 0
+  for (const set of sets) {
+    for (const [store, rows] of Object.entries(set(days))) {
+      const byId = new Map((data[store] ?? []).map((row) => [row.id, row]))
+      for (const row of rows) byId.set(row.id, { updatedAt: at, ...row })
+      data[store] = [...byId.values()]
+    }
+  }
+  for (const rows of Object.values(data)) count += rows.length
+
+  const file = join(profile, 'seed.json')
+  writeFileSync(file, JSON.stringify({ schemaVersion: 2, exportedAt: at, data }))
+  await go('/settings')
+  await unfold('Экспорт и импорт')
+  const { root } = await send('DOM.getDocument')
+  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file][accept*="text/plain"]' })
+  await send('DOM.setFileInputFiles', { nodeId, files: [file] })
+  await waitFor(`document.querySelector('#root').innerText.includes('Загружено записей: ${count}')`, 'начало части: копия загружена')
+
+  // Токен семьи вписывает `syncScenario`: после него он есть, а синхронизация выключена —
+  // без этой отметки приложение с токеном включило бы её само и пошло к настоящему GitHub.
+  if (sets.includes(synced)) {
+    await inBase('trapeza', 'settings', `store.put({ key: 'syncEnabled', value: false })`)
+    await inBase('family', 'token', `
+      store.put({ key: 'token', value: ${JSON.stringify(GOOD_TOKEN)} })
+      store.put({ key: 'expires', value: ${JSON.stringify(TOKEN_EXPIRES)} })`)
+    await inBase('family', 'repos', `store.put({ key: 'trapeza', value: ${JSON.stringify(REPO)} })`)
+  }
+  await go('/')
+  await reload()
+}
+
+const eaten = (id, date, meal, dish, more = {}) => ({ id: `01SMOKESEED${id}`.padEnd(26, '0'), date, meal, dishId: `dish:${dish}`, ...more })
+
+/** Текущий приём по часам этого компьютера — как в `repeatScenario`. */
+const mealNow = () => {
+  const hour = new Date().getHours()
+  return hour < 13 ? 'breakfast' : hour < 18 ? 'lunch' : 'dinner'
+}
+
+/** После `scenario`: три блюда, начало февраля и щи сегодня. */
+const food = ({ today }) => ({
+  categories: [
+    { id: 'cat:супы', name: 'Супы', order: 0, group: 'Первое' },
+    { id: 'cat:напитки', name: 'Напитки', order: 1 },
+  ],
+  dishes: [
+    {
+      id: 'dish:борщ', name: 'БОРЩ', kcal100: 55,
+      ingredients: [{ product: 'Свёкла', amount: 100, unit: 'g', aisle: 'produce' }, { product: 'Соль', aisle: 'grocery' }],
+    },
+    { id: 'dish:компот', name: 'Компот', categoryId: 'cat:напитки', kcalPortion: 80, ingredients: [] },
+    {
+      id: 'dish:щи', name: 'Щи', categoryId: 'cat:супы', portionGrams: 350, kcal100: 32.5, recipe: 'Порций: 6\n\nКак готовить\n1. Варить',
+      ingredients: [{ product: 'Капуста', amount: 200, unit: 'g', aisle: 'produce' }, { product: 'Картофель', amount: 1.5, unit: 'pcs', aisle: 'produce' }],
+    },
+  ],
+  intake: [
+    eaten('A1', '2026-02-02', 'lunch', 'компот'),
+    eaten('A2', '2026-02-03', 'lunch', 'борщ'),
+    eaten('A3', '2026-02-04', 'lunch', 'компот', { portions: 2 }),
+    eaten('A4', '2026-02-05', 'lunch', 'компот', { portions: 2 }),
+    eaten('A5', today, mealNow(), 'щи', { portions: 1.5, at: '14:05', rating: 3 }),
+  ],
+})
+
+/** После `syncScenario`: ужин и «Не было» с другого устройства, компот сегодня. */
+const synced = ({ today }) => ({
+  dishes: [{ ...food({}).dishes[0], name: 'Борщ', kcal100: 60 }],
+  intake: [eaten('B1', '2026-02-06', 'dinner', 'борщ'), eaten('B2', today, mealNow(), 'компот')],
+  skips: [{ id: '01SMOKESEEDSKIP00000000001', date: '2026-02-06', meal: 'breakfast', reason: 'не успел' }],
+})
+
+/** После `weekScenario`: кисель каждый день 9 февраля — 1 марта, торт в 2, 5 и 3 дня недели, норма. */
+const weeks = () => {
+  const intake = [eaten('C0', '2026-02-21', 'lunch', 'торт', { portions: 2 })]
+  for (const [week, sweet] of [[0, 2], [1, 5], [2, 3]]) {
+    for (let day = 0; day < 7; day++) {
+      const date = new Date(Date.UTC(2026, 1, 9 + week * 7 + day)).toISOString().slice(0, 10)
+      intake.push(eaten(`C${week}${day}A`, date, 'lunch', 'кисель'))
+      if (day < sweet) intake.push(eaten(`C${week}${day}B`, date, 'dinner', 'торт'))
+    }
+  }
+  return {
+    categories: [{ id: 'cat:сладости', name: 'Сладости', order: 10, group: 'Пироги и сладости' }],
+    dishes: [
+      { id: 'dish:кисель', name: 'Кисель', categoryId: 'cat:напитки', kcalPortion: 80 },
+      { id: 'dish:торт', name: 'Торт', categoryId: 'cat:сладости' },
+    ],
+    intake,
+    norms: [{ id: '01SMOKESEEDNORM00000000001', name: 'Сладкое', categoryIds: ['cat:сладости'], order: 1, maxDays: 4 }],
+  }
+}
+
+/** После `repeatScenario` и `skipScenario`: шаблоны, основные приёмы без завтрака, вчерашний день. */
+const habits = ({ today, yesterday, before }) => {
+  const breakfast = [{ dishId: 'dish:щи' }, { dishId: 'dish:компот' }]
+  return {
+    templates: [
+      { id: '01SMOKESEEDTEMPLATE0000001', name: 'Обычный завтрак', meal: 'breakfast', items: breakfast, order: 0 },
+      {
+        id: '01SMOKESEEDTEMPLATE0000002', name: 'Обычный день', order: 0,
+        items: [...breakfast.map((each) => ({ meal: 'breakfast', ...each })), { meal: 'lunch', dishId: 'dish:борщ' }],
+      },
+    ],
+    meals: [{ id: 'meals:main', meals: ['lunch', 'dinner'] }],
+    skips: [{ id: '01SMOKESEEDSKIP00000000002', date: yesterday, meal: 'dinner' }],
+    intake: [
+      eaten('D1', before, 'snack', 'компот'),
+      eaten('D2', yesterday, 'breakfast', 'компот'),
+      eaten('D3', yesterday, 'lunch', 'борщ'),
+      // Сегодня после «перерыва» щи записаны заново: одна порция, без оценки.
+      eaten('A5', today, mealNow(), 'щи'),
+      eaten('D4', today, mealNow(), 'торт'),
+      eaten('D5', '2026-03-10', 'breakfast', 'щи'),
+    ],
+  }
+}
+
+const seedFood = () => seed(food)
+const seedSynced = () => seed(food, synced)
+const seedWeeks = () => seed(food, synced, weeks)
+const seedHabits = () => seed(food, synced, weeks, habits)
+
 // ─── Прогон ────────────────────────────────────────────────────────────────
+
+/**
+ * Части прогона: идут разом, у каждой свой браузер и пустая база, внутри —
+ * шаги подряд. Каждый `…Scenario` — ровно в одной части, забытый роняет прогон.
+ *
+ * Новый сценарий — в конец той части, чьи данные ему нужны; своих данных
+ * не ждёт — в самую короткую (время частей — в конце вывода). Сценарии
+ * одной части видят записи друг друга, разных — нет.
+ */
+const PARTS = {
+  // Пустая база: приветствие, настройки, копия, импорт, блюда, первые записи.
+  base: [listen, scenario],
+  sync: [seedFood, syncScenario, offlineScenario],
+  // Лента и markdown читают записи, которые приносит «Неделя».
+  week: [seedSynced, weekScenario, feedScenario, markdownScenario, helpScenario, tapsScenario],
+  // «Не было» — на дне, который заполнил «Как обычно?».
+  repeat: [seedWeeks, repeatScenario, skipScenario],
+  // Правке нужна категория, которую завело удаление.
+  dishes: [seedHabits, removeScenario, editScenario],
+  place: [seedHabits, clearScenario, placeScenario],
+  calories: [seedHabits, kcalScenario, fillScenario, aroundScenario],
+  demo: [seedHabits, neighbourCalls, demoScenario],
+}
+
+// Собираем сами, а не полагаемся на dist от прошлого раза. Прогон, который
+// молча проверяет вчерашнюю сборку, хуже отсутствующего: он показывает
+// зелёное на сломанном коде.
+const buildApp = () => build({ root: ROOT, logLevel: 'warn' })
+
+// Настоящие данные — одним процессом, без частей: файл нужен только здесь.
+if (DATA !== null) {
+  if (!existsSync(DATA)) throw new Error(`Файла копии нет: ${DATA}`)
+  await buildApp()
+}
+const steps = DATA === null ? await splitRun(import.meta.url, PARTS, buildApp) : [() => dataScreens(DATA)]
 
 let server
 let browser
 let profile
 
+process.on('exit', () => browser?.kill())
+
 try {
-  if (DATA !== null && !existsSync(DATA)) throw new Error(`Файла копии нет: ${DATA}`)
   server = await startServer()
   profile = mkdtempSync(join(tmpdir(), 'trapeza-smoke-'))
   browser = spawn(
     findBrowser(),
     [
       '--headless=new',
-      `--remote-debugging-port=${DEBUG_PORT}`,
+      '--remote-debugging-port=0',
       // Пустой временный профиль: своей базы у прогона нет и быть не должно.
       `--user-data-dir=${profile}`,
       '--no-first-run',
@@ -4827,7 +4994,7 @@ try {
   )
 
   await connect(await pageSocket())
-  await (DATA === null ? scenario() : dataScenario(DATA))
+  await runSteps(steps, checks)
 } catch (failure) {
   problems.push(failure instanceof Error ? failure.message : String(failure))
 } finally {
@@ -4861,8 +5028,9 @@ if (problems.length > 0) {
 const bad = failed.length > 0 || problems.length > 0
 console.log(
   bad
-    ? `\nПрогон не прошёл: проверок ${checks.length}, не сошлось ${failed.length}, ошибок ${problems.length}`
-    : `\nПрогон прошёл: ${checks.length} проверок, ошибок нет`,
+    ? `\nЧасть не прошла: проверок ${checks.length}, не сошлось ${failed.length}, ошибок ${problems.length}`
+    : `\nЧасть прошла: ${checks.length} проверок, ошибок нет`,
 )
 
+if (DATA === null) await reportPart(checks, problems)
 process.exit(bad ? 1 : 0)
