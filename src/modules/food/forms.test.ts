@@ -3,8 +3,12 @@ import type { Aisle, Category, Dish, Ingredient, Intake } from '../../app/model.
 import {
   amountText,
   applyDish,
+  dishDraft,
   dishFacts,
   dishInput,
+  draftOf,
+  editDish,
+  editIntake,
   emptyIngredient,
   ingredientsSummary,
   intakeInput,
@@ -13,7 +17,11 @@ import {
   readIntake,
   removeQuestion,
   stepPortions,
+  withDraft,
+  type DishInput,
+  type Draft,
   type IngredientInput,
+  type IntakeInput,
 } from './forms.ts'
 import { UNIT_LIST } from './ingredients.ts'
 import { RECIPE_TEMPLATE } from './recipe.ts'
@@ -147,6 +155,77 @@ describe('форма блюда', () => {
   it('строка свойств', () => {
     expect(dishFacts(borsch)).toBe('порция 300 г · 49,5 ккал/100 г')
     expect(dishFacts(kissel)).toBe('')
+  })
+})
+
+describe('правка блюда поверх свежей записи — Р-86', () => {
+  const beet: Ingredient = { product: 'Свёкла', amount: 100, unit: 'g', aisle: 'produce' }
+  const salt: Ingredient = { product: 'Соль' }
+  const empty: Dish = { id: 'dish:борщ', updatedAt: at, name: 'Борщ' }
+  /** Что вышло: форма открыта на `opened`, набрано `typed`, в базе уже `fresh`. */
+  const edited = (opened: Dish, typed: Partial<DishInput>, fresh: Dish) =>
+    editDish(dishDraft(opened, { ...dishInput(opened), ...typed }), fresh, [fresh, kissel], [soups])
+  const dishOf = (edit: ReturnType<typeof edited>) => {
+    if ('problem' in edit) throw new Error(edit.problem)
+    return edit.dish
+  }
+
+  it('нетронутое — из свежей записи, тронутое — из формы', () => {
+    const fresh: Dish = { ...empty, categoryId: soups.id, kcal100: 50, recipe: 'Порций: 6', ingredients: [beet, salt] }
+    expect(dishOf(edited(empty, { portionGrams: '300' }, fresh))).toEqual({ ...fresh, portionGrams: 300 })
+    const draft = dishDraft(empty, { ...dishInput(empty), portionGrams: '300' })
+    expect(withDraft(dishInput(fresh), draft)).toMatchObject({ portionGrams: '300', kcal100: '50', recipe: 'Порций: 6' })
+  })
+
+  it('одно поле и там, и здесь — остаётся набранное', () => {
+    expect(dishOf(edited(empty, { kcal100: '40' }, { ...empty, kcal100: 500 })).kcal100).toBe(40)
+  })
+
+  it('стёртое нарочно снято — и то, что появилось уже при открытой форме', () => {
+    const full: Dish = { ...borsch, recipe: 'Порций: 6' }
+    const next = dishOf(edited(full, { recipe: '', kcal100: '' }, { ...full, portionGrams: 250 }))
+    expect(next).toEqual({ id: borsch.id, updatedAt: at, name: 'Борщ', categoryId: soups.id, portionGrams: 250 })
+    expect(Object.keys(next)).not.toContain('recipe')
+    // Форма открыта пустой, калории пришли, на экране — они; стёрли их.
+    const fresh: Dish = { ...empty, kcal100: 500 }
+    const draft = dishDraft(fresh, { ...withDraft(dishInput(fresh), {}), kcal100: '' })
+    expect(draft).toEqual({ kcal100: '' })
+    expect(dishOf(editDish(draft, fresh, [fresh], []))).toEqual(empty)
+  })
+
+  it('вернули полю прежнее — оно снова не тронуто', () => {
+    const typed = dishDraft(empty, { ...dishInput(empty), kcal100: '4' })
+    expect(typed).toEqual({ kcal100: '4' })
+    expect(dishDraft(empty, { ...withDraft(dishInput(empty), typed), kcal100: '' })).toEqual({})
+  })
+
+  it('состав с флажком — одно поле: тронут любой — пишется весь состав из формы', () => {
+    const opened: Dish = { ...empty, ingredients: [beet] }
+    const fresh: Dish = { ...empty, ingredients: [beet, salt] }
+    expect(dishDraft(opened, { ...dishInput(opened), notAtHome: true })).toEqual({
+      ingredients: dishInput(opened).ingredients,
+      notAtHome: true,
+    })
+    expect(dishOf(edited(opened, { notAtHome: true }, fresh)).ingredients).toEqual([])
+    const row = { ...emptyIngredient(), product: 'Капуста' }
+    expect(dishOf(edited(opened, { ingredients: [row] }, { ...empty, ingredients: [] })).ingredients).toEqual([
+      { product: 'Капуста' },
+    ])
+    expect(dishOf(edited(opened, { ingredients: [] }, fresh))).toEqual(empty)
+    expect(dishOf(edited(opened, { portionGrams: '300' }, fresh)).ingredients).toEqual([beet, salt])
+  })
+
+  it('без изменений — то же самое блюдо, писать нечего', () => {
+    // Ключи состава — в порядке файла с сервера, а не формы.
+    const fresh: Dish = { ...borsch, ingredients: [{ aisle: 'produce', amount: 100, product: 'Свёкла', unit: 'g' }] }
+    expect(dishOf(edited(empty, {}, fresh))).toBe(fresh)
+    expect(dishOf(edited(fresh, { portionGrams: ' 300,0 ' }, fresh))).toBe(fresh)
+    expect(dishOf(edited(fresh, { ingredients: [...dishInput(fresh).ingredients, emptyIngredient()] }, fresh))).toBe(fresh)
+  })
+
+  it('отказы прежние: занятое название и кривое число', () => {
+    expect(edited(borsch, { name: 'Кисель' }, borsch)).toHaveProperty('problem', expect.stringContaining('в архиве'))
+    expect(edited(borsch, { portionGrams: 'много' }, borsch)).toEqual({ problem: 'Порция — число больше нуля' })
   })
 })
 
@@ -326,6 +405,37 @@ describe('правка записи — Р-18', () => {
     expect(readIntake({ ...input, meal: 'dinner' }, record, [record, twin, there])).toEqual({
       problem: 'В этом приёме это блюдо уже записано — поправьте порции там',
     })
+  })
+
+  it('правка поверх свежей записи — Р-86: нетронутое — из неё, тронутое — из формы, стёртое снято', () => {
+    // Форма открыта на одной порции; тем временем тап прибавил вторую, а с другого устройства пришла заметка.
+    const opened = { ...record, at: '14:00', place: 'Столовая' }
+    const draft = draftOf(intakeInput(opened), { ...intakeInput(opened), rating: 4, place: '' })
+    expect(draft).toEqual({ rating: 4, place: '' })
+    const fresh = { ...opened, portions: 2, note: 'горячий' }
+    expect(withDraft(intakeInput(fresh), draft)).toMatchObject({ portions: '2', note: 'горячий', rating: 4, place: '' })
+    const edit = editIntake(draft, fresh, [fresh])
+    expect(edit).toEqual({ record: { ...record, at: '14:00', portions: 2, note: 'горячий', rating: 4 } })
+    expect('record' in edit && 'place' in edit.record).toBe(false)
+  })
+
+  it('правка — одно поле и там, и здесь: остаётся набранное; снятая оценка снята — Р-86', () => {
+    const rated = { ...record, rating: 3 }
+    const draft = draftOf(intakeInput(rated), { ...intakeInput(rated), portions: '1,5', rating: undefined })
+    const fresh = { ...rated, rating: 5, portions: 2 }
+    expect(editIntake(draft, fresh, [fresh])).toEqual({ record: { ...record, portions: 1.5 } })
+  })
+
+  it('правка без изменений — та же самая запись, писать нечего; двойник и кривое — отказ — Р-86', () => {
+    const fresh = { ...record, portions: 2 }
+    const saved = (draft: Draft<IntakeInput>, others: Intake[] = []) => editIntake(draft, fresh, others)
+    const kept = saved({})
+    expect('record' in kept && kept.record).toBe(fresh)
+    // Набрано иначе, а значит то же: «2,0» — те же две порции.
+    const samePortions = saved({ portions: '2,0' })
+    expect('record' in samePortions && samePortions.record).toBe(fresh)
+    expect(saved({ portions: '0' })).toEqual({ problem: 'Порции — число больше нуля' })
+    expect(saved({ meal: 'dinner' }, [{ ...record, id: 'i2', meal: 'dinner' }])).toHaveProperty('problem')
   })
 
   it('вопрос перед удалением — Р-75: названо то, что пропадёт; нечему — вопроса нет', () => {

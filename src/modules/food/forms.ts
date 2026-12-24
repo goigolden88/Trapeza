@@ -4,10 +4,14 @@
  *
  * Чистые функции: правило «пустое поле — поле снимается, кривое — отказ
  * с причиной» проверяется тестами, а не глазами.
+ *
+ * Правка (Р-86) хранит не всю форму, а `Draft` — только тронутые поля;
+ * остальные и на экране, и при сохранении — из записи, какая она сейчас.
  */
 
 import { plural } from '../../shared/core/dates.ts'
 import { numberOf } from '../../shared/core/importing.ts'
+import { sortKeys } from '../../shared/core/layout.ts'
 import type { Aisle, Category, Dish, Ingredient, Intake, Meal, Unit } from '../../app/model.ts'
 import { timeOf } from './import.ts'
 import { DEFAULT_AISLE, PRODUCT_FORMS, UNIT_LIST } from './ingredients.ts'
@@ -16,6 +20,36 @@ import { cleanName, nameProblem, type NameProblem } from './names.ts'
 import { placeOf } from './places.ts'
 import { RATING_MAX, ratingOf } from './rating.ts'
 import { cleanRecipe } from './recipe.ts'
+
+/** Тронутые поля формы — и стёртые тоже: пустая строка здесь значит «стёрто нарочно». */
+export type Draft<Input> = Partial<Input>
+
+/** Форма на экране: тронутое — как набрано, остальное — из записи сейчас. */
+export function withDraft<Input extends object>(now: Input, draft: Draft<Input>): Input {
+  return { ...now, ...draft }
+}
+
+/** Одно и то же ли содержимое. Порядок ключей не в счёт: у приехавшего с сервера он свой. */
+function same(a: unknown, b: unknown): boolean {
+  return JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b))
+}
+
+/**
+ * Что тронуто: поля, которые в форме не такие, как в записи сейчас. Вернули
+ * полю то, что в записи, — оно снова не тронуто. `together` — поля, которые
+ * пишутся одним: тронуто любое — тронуты все.
+ */
+export function draftOf<Input extends object>(
+  now: Input,
+  input: Input,
+  together: readonly (keyof Input)[] = [],
+): Draft<Input> {
+  const touched = (Object.keys(input) as (keyof Input)[]).filter((key) => !same(input[key], now[key]))
+  const whole = touched.some((key) => together.includes(key)) ? together : []
+  const draft: Draft<Input> = {}
+  for (const key of [...touched, ...whole]) draft[key] = input[key]
+  return draft
+}
 
 /** Поля формы блюда — как их видит человек: строками. */
 export type DishInput = {
@@ -183,10 +217,14 @@ export function readDish(
   }
 }
 
-/** Блюдо с правками формы. Снятые поля уходят из записи, а не остаются `undefined`. */
-export function applyDish(dish: Dish, changes: DishChanges): Dish {
-  const next: Dish = { ...dish, name: changes.name }
+/**
+ * Блюдо с правками формы. Поля, которого в правках нет, не касается; снятые
+ * (`undefined`) уходят из записи, а не остаются `undefined`.
+ */
+export function applyDish(dish: Dish, changes: Partial<DishChanges>): Dish {
+  const next: Dish = { ...dish, name: changes.name ?? dish.name }
   for (const key of ['categoryId', 'portionGrams', 'kcal100', 'kcalPortion', 'recipe', 'ingredients'] as const) {
+    if (!(key in changes)) continue
     const value = changes[key]
     if (value === undefined) delete next[key]
     else (next as Record<typeof key, unknown>)[key] = value
@@ -194,7 +232,30 @@ export function applyDish(dish: Dish, changes: DishChanges): Dish {
   return next
 }
 
-/** Строка свойств блюда под названием: «300 г · 50 ккал/100 г». Пусто — ничего не известно. */
+/** Что тронуто в форме блюда. Состав с флажком «Не готовится дома» — одно поле. */
+export function dishDraft(dish: Dish, input: DishInput): Draft<DishInput> {
+  return draftOf(dishInput(dish), input, ['ingredients', 'notAtHome'])
+}
+
+/**
+ * Правка блюда поверх записи из базы (Р-86) или причина отказа. Писать
+ * нечего — возвращается то же самое `dish`, а не копия.
+ */
+export function editDish(
+  draft: Draft<DishInput>,
+  dish: Dish,
+  dishes: readonly Dish[],
+  categories: readonly Category[],
+): { dish: Dish } | { problem: string } {
+  if (Object.keys(draft).length === 0) return { dish }
+  const read = readDish(withDraft(dishInput(dish), draft), dishes, categories, dish.id)
+  if ('problem' in read) return read
+  const touched: Partial<DishChanges> = Object.fromEntries(Object.entries(read.changes).filter(([key]) => key in draft))
+  const next = applyDish(dish, touched)
+  return { dish: same(next, dish) ? dish : next }
+}
+
+/** Строка свойств блюда под названием:«300 г · 50 ккал/100 г». Пусто — ничего не известно. */
 export function dishFacts(dish: Dish): string {
   const parts: string[] = []
   const number = (value: number) => String(value).replace('.', ',')
@@ -235,7 +296,7 @@ export function intakeInput(record: Intake): IntakeInput {
     grams: numberText(record.grams),
     at: record.at ?? '',
     note: record.note ?? '',
-    // Кривая оценка в форму не идёт: «Сохранить» её снимет.
+    // Кривая оценка в форму не идёт: сохранённая правка её снимет.
     rating: ratingOf(record),
     // Кривое место — тоже: поле откроется пустым.
     place: placeOf(record) ?? '',
@@ -292,6 +353,21 @@ export function readIntake(
   set('rating', input.rating)
   set('place', cleanName(input.place) || undefined)
   return { record: next }
+}
+
+/**
+ * Правка записи поверх неё же из базы (Р-86) или причина отказа. Писать
+ * нечего — возвращается то же самое `record`, а не копия.
+ */
+export function editIntake(
+  draft: Draft<IntakeInput>,
+  record: Intake,
+  others: readonly Intake[],
+): { record: Intake } | { problem: string } {
+  if (Object.keys(draft).length === 0) return { record }
+  const read = readIntake(withDraft(intakeInput(record), draft), record, others)
+  if ('problem' in read) return read
+  return { record: same(read.record, record) ? record : read.record }
 }
 
 /**

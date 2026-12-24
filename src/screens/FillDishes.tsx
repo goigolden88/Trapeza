@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { db } from '../app/core.ts'
 import {
   chosenParts,
@@ -32,6 +32,19 @@ export function FillDishes({ data }: { data: Food['data'] }) {
   // Номер разбора — ключ сводки: тот же текст разбирается заново по свежей базе.
   const [source, setSource] = useState<{ text: string; round: number } | null>(null)
   const [note, setNote] = useState('')
+
+  // Блюдо изменилось после «Разобрать» — новый разбор (Р-86): сводка пишет блюда целиком, и старая стёрла
+  // бы правку. Слушается сама база, а не `data`: та перечитывается позже, и «Загрузить» успели бы нажать.
+  // Свою же загрузку это не портит: она доводит начатое, а `onApplied` убирает и новую сводку. Свои
+  // категории не в счёт: здесь их пишет только загрузка, и писать ей ещё блюда.
+  useEffect(
+    () =>
+      db.onChange(({ store, origin }) => {
+        if (store !== 'dishes' && (store !== 'categories' || origin === 'local')) return
+        setSource((was) => was && { ...was, round: was.round + 1 })
+      }),
+    [],
+  )
 
   const gaps = fillGaps(data)
   // Блок ушёл с последним дописанным блюдом, а что вышло — сказать надо.
