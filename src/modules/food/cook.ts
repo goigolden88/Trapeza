@@ -75,7 +75,8 @@ export type CookIdeas = {
   all: CookDish[]
 }
 
-const hasRecipe = (dish: Dish) => (dish.recipe ?? '').trim() !== ''
+/** Рецепт из одних пробелов — не рецепт. */
+export const hasRecipe = (dish: Dish) => (dish.recipe ?? '').trim() !== ''
 
 /** Состав `[]` — «не готовится дома» (Р-66): сказано человеком и главнее рецепта. */
 const notAtHome = (dish: Dish) => dish.ingredients?.length === 0
