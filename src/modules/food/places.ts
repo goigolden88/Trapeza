@@ -1,6 +1,7 @@
 /**
- * Место у записи еды (Р-70): где ели, подсказка прежних мест в форме
- * и вкладка «Кафе» — место → блюда со средней по записям этого места.
+ * Место у записи еды (Р-70): где ели, подсказка прежних мест в форме,
+ * вкладка «Кафе» — место → блюда со средней по записям этого места —
+ * и запись, начатая с места (Р-84).
  *
  * Справочника мест нет: список собирается из записей. Чистые функции,
  * без React и без базы.
@@ -8,6 +9,7 @@
 
 import { isDateStr, plural } from '../../shared/core/dates.ts'
 import type { Dish, Intake, Meal } from '../../app/model.ts'
+import { tapDish } from './day.ts'
 import { FORMS } from './labels.ts'
 import { cleanName, normName } from './names.ts'
 import { dishRatings, placeRatingText, type DishRating } from './rating.ts'
@@ -163,7 +165,49 @@ export function placeDishes(place: Place, dishes: readonly Dish[]): PlaceDish[] 
 }
 
 /**
- * Ярлык блюда в этом месте. Сравнивается средняя, округлённая до десятой, —
+ * Кнопки «Записать здесь» (Р-84): блюда места, лучшие первыми. `shown` —
+ * порядок, с которым экран открыли: пока записывают и ставят звёзды, кнопки
+ * не прыгают, а записанное впервые встаёт в конец. Архивного и удалённого
+ * нет — его при записи не предлагают.
+ */
+export function placeButtons(place: Place | undefined, dishes: readonly Dish[], shown?: readonly string[]): Dish[] {
+  const byId = new Map(dishes.map((dish) => [dish.id, dish]))
+  const first = shown ?? (place ? placeDishes(place, dishes).map((dish) => dish.dishId) : [])
+  // Id записи — ULID: порядок записей и есть порядок появления блюд.
+  const recorded = [...(place?.records ?? [])]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((record) => liveDish(byId, record.dishId)?.id ?? record.dishId)
+  return [...new Set([...first, ...recorded])].flatMap((id) => {
+    const dish = byId.get(id)
+    return dish && !dish.deleted && !dish.archived ? [dish] : []
+  })
+}
+
+/** Записи этого места; регистр, «ё» и пробелы не в счёт. */
+export function recordsAt(records: readonly Intake[], place: string): Intake[] {
+  const key = normName(place)
+  return records.filter((record) => {
+    const name = placeOf(record)
+    return name !== undefined && normName(name) === key
+  })
+}
+
+/**
+ * Тап по блюду в «Записать здесь» (Р-84): то же блюдо в том же приёме и том же
+ * месте — порция; записано без места или с другим — новая запись: дома и в кафе —
+ * разное. `records` — записи приёма этого дня, `place` — не пустое.
+ */
+export function tapDishAt(
+  records: readonly Intake[],
+  dishId: string,
+  place: string,
+  make: () => Pick<Intake, 'id' | 'updatedAt' | 'date' | 'meal'>,
+): ReturnType<typeof tapDish> {
+  return tapDish(recordsAt(records, place), dishId, () => ({ ...make(), place: cleanName(place) }))
+}
+
+/**
+ * Ярлык блюда в этом месте.Сравнивается средняя, округлённая до десятой, —
  * та же, что на экране: «4,0» — всегда «брать». Между порогами и без оценок — пусто.
  */
 export function placeVerdict(dish: Pick<PlaceDish, 'rating'>): string {

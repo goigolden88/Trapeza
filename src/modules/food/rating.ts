@@ -41,6 +41,15 @@ export function tapStar(current: number | undefined, star: number): number | und
   return current === star ? undefined : star
 }
 
+/** Запись после тапа по звезде: с новой оценкой или без неё (Р-84). */
+export function rateRecord(record: Intake, star: number): Intake {
+  const next: Intake = { ...record }
+  const rating = tapStar(ratingOf(record), star)
+  if (rating === undefined) delete next.rating
+  else next.rating = rating
+  return next
+}
+
 /** Оценка в строке записи: «★4». Нет или кривая — пусто. */
 export function ratingText(record: Pick<Intake, 'rating'>): string {
   const rating = ratingOf(record)

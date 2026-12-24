@@ -974,20 +974,22 @@ async function scenario() {
     toggleFits.every(({ width, seen }) => seen?.rows >= 1 && seen.rows <= (width >= 360 ? 1 : 2) && fits(seen)),
     JSON.stringify(toggleFits),
   )
-  // Пустое «Кафе»: мест ещё нет ни у одной записи.
+  // Пустое «Кафе»: мест ещё нет ни у одной записи — начать можно с «Другого места».
   await act(`[...document.querySelectorAll('.screen-head .chip')].find((el) => el.textContent.trim() === 'Кафе')?.click()`)
   await sleep(500)
   const cafeEmpty = await run(`({
     hash: location.hash,
-    text: document.querySelector('.stub')?.textContent ?? '',
-    link: document.querySelector('.stub a')?.getAttribute('href') ?? '',
+    text: document.querySelector('.cafe')?.textContent ?? '',
+    field: document.querySelector('.cafe [name="cafe-place"]')?.closest('label').querySelector('span').textContent.trim() ?? '',
+    disabled: document.querySelector('.cafe__other button')?.disabled,
   })`)
   check(
-    'пустое «Кафе»: откуда берутся места, ссылка на «Сегодня», старые заметки не попадают — Р-70',
+    'пустое «Кафе»: «Другое место» с полем названия, без названия не нажать; старые заметки не попадают — Р-70, Р-84',
     cafeEmpty?.hash === '#/dishes?v=cafe' &&
-      has(cafeEmpty.text, 'Здесь появятся места из поля «Где»') &&
-      has(cafeEmpty.text, 'Старые заметки «в кафе» сюда не попадают') &&
-      cafeEmpty.link === '#/',
+      cafeEmpty.field === 'Другое место' &&
+      cafeEmpty.disabled === true &&
+      has(cafeEmpty.text, 'Мест пока нет') &&
+      has(cafeEmpty.text, 'Старые заметки «в кафе» сюда не попадают'),
     JSON.stringify(cafeEmpty),
   )
   await go('/dishes')
@@ -1274,6 +1276,31 @@ async function scenario() {
     'поиск в приёме при трёх блюдах: ненайденное — «Завести и записать» — Р-37',
     fewOffer === 'Завести «Пицца прогона» и записать' && fewFound === 'Найдено 0 из 3',
     `«${fewOffer}»; ${fewFound || 'нет строки «Найдено»'}`,
+  )
+  // Р-84: решает точное название, а не число найденного; «Завести» — под найденным.
+  const offerFor = async (text) => {
+    await act(`${pickSearch} && set(${pickSearch}, ${JSON.stringify(text)})`)
+    await sleep(400)
+    return run(`(() => {
+      const chip = document.querySelector('.meal__pick .pick__found .chip')
+      const button = document.querySelector('.meal__pick .pick__new')
+      return {
+        found: chip?.textContent.trim() ?? '',
+        offer: button?.textContent.trim() ?? '',
+        below: chip && button ? button.getBoundingClientRect().top >= chip.getBoundingClientRect().bottom : null,
+      }
+    })()`)
+  }
+  const partOffer = await offerFor('щ')
+  const exactOffer = await offerFor(' ЩИ ')
+  await act(`${pickSearch} && set(${pickSearch}, '')`)
+  await sleep(400)
+  check(
+    'поиск в приёме: точного названия нет — «Завести» под найденным; есть — кнопки нет — Р-84',
+    JSON.stringify(partOffer) === JSON.stringify({ found: partOffer?.found, offer: 'Завести «щ» и записать', below: true }) &&
+      partOffer.found !== '' &&
+      JSON.stringify(exactOffer) === JSON.stringify({ found: 'Щи', offer: '', below: null }),
+    `${JSON.stringify(partOffer)}; ${JSON.stringify(exactOffer)}`,
   )
   await unfold('Супы')
   const soups = await run(`[...document.querySelectorAll('.meal__pick .fold__btn')].find((el) => el.textContent.trim() === 'Супы')
@@ -2399,6 +2426,8 @@ async function placeScenario() {
     JSON.stringify(cafeFit),
   )
 
+  await recordHereScenario(near)
+
   // Дни снова пусты, мест нет.
   for (const [day, meal] of [['2026-03-16', 'Обед'], ['2026-03-17', 'Обед'], ['2026-03-18', 'Ужин']]) {
     await go(`/?day=${day}`)
@@ -2406,6 +2435,141 @@ async function placeScenario() {
     await clickInMeal(meal, 'Очистить')
     await sleep(1000)
   }
+}
+
+/**
+ * Запись, начатая с места (Р-84), — на настоящем сегодня: приём по часам
+ * машины. В месте `near` уже есть «Щи» ★2 и «Компот» ★4. Что записано и
+ * заведено здесь, здесь же и удаляется.
+ */
+async function recordHereScenario(near) {
+  const added = 'Капучино прогона'
+  const open = `document.querySelector('.cafe-here') !== null`
+  const chip = (name) => `[...document.querySelectorAll('.cafe-here .chip')].find((el) => el.textContent.trim() === ${JSON.stringify(name)})`
+  const lastTap = () => run(`document.querySelector('.cafe-here__last p')?.textContent.trim() ?? ''`)
+  const star = (n) => act(`document.querySelector('.cafe-here__last [aria-label="${n} из 5"]')?.click()`)
+  const todayRows = (name) =>
+    run(`[...document.querySelectorAll('[aria-label=${JSON.stringify(`Поправить: ${name}`)}]')].map((el) => el.textContent.trim())`)
+
+  // «Щи» уже есть дома, без места: к ним порция из кафе не прибавляется.
+  await go('/')
+  const meal = await run(`[...document.querySelectorAll('.meal')].find((el) => el.querySelector('.meal__pick'))?.querySelector('.fold__btn').textContent.trim() ?? ''`)
+  const homeBefore = await todayRows('Щи')
+
+  // ─ Место → блюдо → звёзды.
+  await go('/dishes?v=cafe')
+  await unfold(near)
+  await act(`[...document.querySelectorAll('.cafe section')].find((el) => el.querySelector('.fold__btn')?.textContent.trim() === ${JSON.stringify(near)})
+    ?.querySelector('button.btn')?.click()`)
+  await waitFor(open, '«Записать здесь» в месте')
+  await sleep(300)
+  const start = await run(`({
+    name: document.querySelector('.cafe-here__name').textContent.trim(),
+    chips: [...document.querySelectorAll('.cafe-here .chip')].map((el) => el.textContent.trim()),
+    meal: document.querySelector('.cafe-here .chip[aria-pressed="true"]')?.textContent.trim(),
+    last: document.querySelector('.cafe-here__last') !== null,
+  })`)
+  // Два тапа без паузы — одна запись.
+  await act(`${chip('Щи')}?.click(); ${chip('Щи')}?.click()`)
+  await waitFor(`/2 порции/.test(document.querySelector('.cafe-here__last')?.textContent ?? '')`, 'две порции под кнопками')
+  const said = await lastTap()
+  await star(5)
+  await sleep(600)
+  await star(5)
+  await sleep(600)
+  const cleared = await run(`document.querySelectorAll('.cafe-here__last .star-btn[aria-pressed="true"]').length`)
+  await star(4)
+  await sleep(600)
+  const order = await run(`[...document.querySelectorAll('.cafe-here > .chips:not([role]) .chip')].map((el) => el.textContent.trim())`)
+  const fit = await atWidths([320, 360, 768], fitOf('.cafe-here button, .cafe-here h2, .cafe-here p, .cafe-here input'))
+  check(
+    '«Записать здесь»: приём — текущий, лучшие блюда первыми; два быстрых тапа — «2 порции»; повторный тап по звезде снимает; кнопки не прыгают — Р-84',
+    start?.name === near &&
+      JSON.stringify(start.chips) === JSON.stringify(['Завтрак', 'Обед', 'Ужин', 'Перекус', 'Компот', 'Щи']) &&
+      start.meal === meal &&
+      start.last === false &&
+      said === `Щи — записано в ${meal.toLowerCase()} · 2 порции` &&
+      cleared === 0 &&
+      JSON.stringify(order) === JSON.stringify(['Компот', 'Щи']),
+    `${JSON.stringify(start)}; «${said}»; снято ${cleared}; ${JSON.stringify(order)}`,
+  )
+  check(
+    '«Записать здесь» на 320, 360 и 768: касания от 44, надписи целиком, без прокрутки вбок — Р-84',
+    fit.every(({ seen }) => fits(seen)),
+    JSON.stringify(fit),
+  )
+
+  // ─ «Другое место»: то же место, набранное иначе; новое блюдо — «не готовится дома».
+  await act(`document.querySelector('.cafe-here__back')?.click()`)
+  await waitFor(`document.querySelector('.cafe__other') !== null`, 'список мест')
+  await unfold(near)
+  const average = await run(`[...document.querySelectorAll('.cafe__dish')].map((el) => el.textContent.trim()).filter((text) => text.startsWith('Щи') && text.includes('★'))`)
+  const otherFit = await atWidths([320, 360, 768], fitOf('.cafe__other input, .cafe__other button, .cafe section button.btn'))
+  await act(`set(document.querySelector('[name="cafe-place"]'), '  КОФЕЙНЯ у  дома ')`)
+  await sleep(200)
+  await act(`document.querySelector('.cafe__other button').click()`)
+  await waitFor(open, '«Другое место»')
+  const same = await run(`document.querySelector('.cafe-here__name').textContent.trim()`)
+  await act(`set(document.querySelector('[name="cafe-search"]'), ${JSON.stringify(added)})`)
+  await sleep(400)
+  await act(`const button = document.querySelector('.cafe-here .pick__new'); button?.click(); button?.click()`)
+  await waitFor(`/записано/.test(document.querySelector('.cafe-here__last')?.textContent ?? '')`, 'новое блюдо записано')
+  await sleep(500)
+  const saidNew = await lastTap()
+  const chipNew = await run(`${chip(added)} !== undefined`)
+  await run('history.back()')
+  await sleep(500)
+  const back = await run(`({ hash: location.hash, list: document.querySelector('.cafe__other') !== null })`)
+  check(
+    'на «Кафе» средняя изменилась; «Другое место» с тем же названием — то же место; «Завести и записать» — одна запись; «Назад» — к местам — Р-84',
+    average?.length === 1 &&
+      average[0].endsWith('★ 3,0 — по 2 записям из 2') &&
+      same === near &&
+      saidNew === `${added} — записано в ${meal.toLowerCase()}` &&
+      chipNew === true &&
+      back?.hash === '#/dishes?v=cafe' &&
+      back.list === true &&
+      otherFit.every(({ seen }) => fits(seen)),
+    `${JSON.stringify(average)}; «${same}»; «${saidNew}»; кнопка ${chipNew}; ${JSON.stringify(back)}; ${JSON.stringify(otherFit)}`,
+  )
+
+  // ─ На «Сегодня» — запись с местом и ★4, домашняя — как была.
+  await go('/')
+  const rows = await todayRows('Щи')
+  const newRows = await todayRows(added)
+  check(
+    'записанное на «Кафе» — на «Сегодня»: с порциями, местом и ★4, отдельно от домашнего — Р-84',
+    rows?.length === (homeBefore?.length ?? 0) + 1 &&
+      homeBefore.every((text) => rows.includes(text)) &&
+      rows.includes(`Щи · 2 порции · ★4 · ${near}`) &&
+      JSON.stringify(newRows) === JSON.stringify([`${added} · ${near}`]),
+    `${JSON.stringify(homeBefore)} → ${JSON.stringify(rows)}; ${JSON.stringify(newRows)}`,
+  )
+
+  // ─ Уборка: две записи и блюдо.
+  await act(`window.confirm = () => true`)
+  for (const text of [`Щи · 2 порции · ★4 · ${near}`, `${added} · ${near}`]) {
+    await act(`[...document.querySelectorAll('[aria-label^="Поправить: "]')].find((el) => el.textContent.trim() === ${JSON.stringify(text)})?.click()`)
+    await sleep(400)
+    await act(`byText('button', 'Удалить')?.click()`)
+    await sleep(800)
+  }
+  await go('/dishes')
+  await act(`set(document.querySelector('.search'), ${JSON.stringify(added)})`)
+  await sleep(500)
+  const listed = await run(`${rowOf(added)}?.querySelector('.cat__name').textContent.trim() ?? ''`)
+  await act(`${rowOf(added)}?.querySelector('.cat__name').click()`)
+  await sleep(400)
+  const notAtHome = await run(`${rowOf(added)}?.innerText ?? ''`)
+  await act(`[...(${rowOf(added)}?.querySelectorAll('.cat__remove button') ?? [])].find((el) => el.textContent.trim() === 'Удалить')?.click()`)
+  await sleep(800)
+  const gone = await run(`${rowOf(added)} === undefined`)
+  await act(`set(document.querySelector('.search'), '')`)
+  check(
+    'блюдо, заведённое в кафе, — «не готовится дома» — Р-84',
+    listed.endsWith('· состав') && has(notAtHome, 'не готовится дома') && gone === true,
+    `«${listed}»; ${line(notAtHome, 'Состав')}; удалено ${gone}`,
+  )
 }
 
 /** Значение числовой константы из исходника: справка обязана сказать ровно его. */
@@ -4004,8 +4168,8 @@ async function dataScenario(file) {
     `${foundLine?.[0] ?? 'нет строки'}; заголовков ${foundHeads}`,
   )
 
-  // ─ Новое блюдо из поиска (Р-36): ничего не нашлось — «Завести и записать»;
-  // блюдо встаёт без категории, запись — в приём. Нашлось — кнопки нет.
+  // ─ Новое блюдо из поиска (Р-36, Р-84): точного названия нет — «Завести
+  // и записать»; блюдо встаёт без категории, запись — в приём. Точное есть — кнопки нет.
   await act(`set(${breakfastPick}.querySelector('.search'), 'Пицца прогона')`)
   await sleep(500)
   const offerLabel = await run(`${breakfastPick}.querySelector('.pick__new')?.textContent.trim() ?? ''`)
@@ -4017,19 +4181,23 @@ async function dataScenario(file) {
     ?.querySelector('[aria-label="Поправить: Пицца прогона"]') != null`)
   await act(`set(${breakfastPick}.querySelector('.search'), 'пицца прог')`)
   await sleep(500)
-  const offerFound = await run(`${breakfastPick}.querySelector('.pick__new') === null`)
+  const offerPart = await run(`${breakfastPick}.querySelector('.pick__new')?.textContent.trim() ?? ''`)
+  await act(`set(${breakfastPick}.querySelector('.search'), 'ПИЦЦА прогона ')`)
+  await sleep(500)
+  const offerExact = await run(`${breakfastPick}.querySelector('.pick__new') === null`)
   await act(`set(${breakfastPick}.querySelector('.search'), '')`)
   await go('/dishes')
   await unfold('Без категории')
   const looseDishes = await screen()
   check(
-    'новое блюдо из поиска: «Завести и записать» — запись в приёме, блюдо без категории; нашлось — кнопки нет — Р-36',
+    'новое блюдо из поиска: «Завести и записать» — запись в приёме, блюдо без категории; по части названия кнопка есть, по точному — нет — Р-36, Р-84',
     offerLabel === 'Завести «Пицца прогона» и записать' &&
       recordedNew === true &&
       has(afterNew, 'Завтрак: Пицца прогона — новое блюдо без категории') &&
-      offerFound === true &&
+      offerPart === 'Завести «пицца прог» и записать' &&
+      offerExact === true &&
       has(looseDishes, 'Пицца прогона'),
-    `«${offerLabel}»; записано ${recordedNew}; ${line(afterNew, 'Пицца прогона')}; найдено без кнопки ${offerFound}`,
+    `«${offerLabel}»; записано ${recordedNew}; ${line(afterNew, 'Пицца прогона')}; по части «${offerPart}», по точному без кнопки ${offerExact}`,
   )
 
   // ─ Лента на настоящих данных: строк — столько, сколько дней с живыми

@@ -13,9 +13,9 @@ import { FORMS, formatNumber, MEAL_NAMES, MEALS, normCheckText, portions, touchT
 import { currentMeal, DEFAULT_MEAL_HOURS, MEAL_HOURS_KEY, readMealHours, startedMeals, type MealHours } from '../modules/food/meals.ts'
 import { normName, sameName } from '../modules/food/names.ts'
 import { activeNorms, checkWeek, indexDays, touchedNorms } from '../modules/food/norms.ts'
-import { frequentDishes, newDishOffer, pickSections, searchSections, sectionsSize } from '../modules/food/picker.ts'
+import { frequentDishes, pickSections, type NewDishOffer } from '../modules/food/picker.ts'
 import { placeHints, placesOf, placeText, type Place } from '../modules/food/places.ts'
-import { RATING_STARS, ratingText, STAR_OFF, STAR_ON, tapStar } from '../modules/food/rating.ts'
+import { ratingText, tapStar } from '../modules/food/rating.ts'
 import { previousMeal, repeatItems } from '../modules/food/repeat.ts'
 import { summarize, type CategoryLine } from '../modules/food/summary.ts'
 import {
@@ -58,6 +58,8 @@ import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { config } from '../app/config.ts'
 import { CHANGES } from '../changes.ts'
 import { KcalBlock, KcalNormEditor } from './KcalNorm.tsx'
+import { DishChips, PickFound } from './Pick.tsx'
+import { Stars } from './Stars.tsx'
 import { Welcome } from './Welcome.tsx'
 import { WhatsNew } from '../shared/screens/WhatsNew.tsx'
 
@@ -607,20 +609,7 @@ function RecordEditor({
         {/* Оценка этого раза (Р-65): тап по звезде ставит, по выбранной — снимает. */}
         <div className="field">
           <span>Оценка — по желанию</span>
-          <div className="stars" role="group" aria-label="Оценка">
-            {RATING_STARS.map((star) => (
-              <button
-                key={star}
-                type="button"
-                className="star-btn"
-                aria-label={`${star} из ${RATING_STARS.length}`}
-                aria-pressed={input.rating === star}
-                onClick={() => setInput({ ...input, rating: tapStar(input.rating, star) })}
-              >
-                {input.rating !== undefined && star <= input.rating ? STAR_ON : STAR_OFF}
-              </button>
-            ))}
-          </div>
+          <Stars rating={input.rating} onTap={(star) => setInput({ ...input, rating: tapStar(input.rating, star) })} />
         </div>
         {/* Место этого раза (Р-70): вписать или поставить прежнее тапом. */}
         <label className="field">
@@ -1207,22 +1196,8 @@ function DishPicker({
   const key = normName(query)
   const sections = pickSections(live, categories, intake, meal, day)
   const frequent = frequentDishes(live, intake, meal, day)
-  const found = searchSections(sections, query)
 
-  const chips = (list: readonly Dish[]) => (
-    <div className="chips">
-      {list.map((dish) => (
-        <button
-          key={dish.id}
-          type="button"
-          className={present.has(dish.id) ? 'chip chip--on' : 'chip'}
-          onClick={() => void tap(dish)}
-        >
-          {dish.name}
-        </button>
-      ))}
-    </div>
-  )
+  const chips = (list: readonly Dish[]) => <DishChips dishes={list} present={present} onTap={(dish) => void tap(dish)} />
 
   async function tap(dish: Dish) {
     await save(async () => {
@@ -1243,11 +1218,8 @@ function DishPicker({
     })
   }
 
-  // Поиск не нашёл ничего — блюдо заводится отсюда и сразу записывается (Р-36).
-  const offer = newDishOffer(query, [...dishes.values()], sectionsSize(found))
-
-  async function addAndTap() {
-    if (offer === null) return
+  // Блюда с таким названием нет — оно заводится отсюда и сразу записывается (Р-36, Р-84).
+  async function addAndTap(offer: NonNullable<NewDishOffer>) {
     const dish =
       offer.kind === 'restore'
         ? { ...offer.dish, archived: false }
@@ -1277,24 +1249,15 @@ function DishPicker({
         onChange={(event) => setQuery(event.target.value)}
       />
       {key ? (
-        <>
-          <p className="muted">
-            Найдено {sectionsSize(found)} из {live.length}
-          </p>
-          {offer && (
-            <button type="button" className="btn pick__new" disabled={busy} onClick={() => void once(addAndTap)}>
-              {offer.kind === 'restore'
-                ? `Вернуть «${offer.dish.name}» из архива и записать`
-                : `Завести «${offer.name}» и записать`}
-            </button>
-          )}
-          {found.map((section) => (
-            <div key={section.id ?? 'loose'} className="pick__found">
-              <h3 className="pick__label">{section.name}</h3>
-              {chips(section.dishes)}
-            </div>
-          ))}
-        </>
+        <PickFound
+          query={query}
+          sections={sections}
+          all={[...dishes.values()]}
+          present={present}
+          busy={busy}
+          onTap={(dish) => void tap(dish)}
+          onAdd={(offer) => void once(() => addAndTap(offer))}
+        />
       ) : (
         <>
           {frequent.length > 0 && (

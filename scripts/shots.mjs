@@ -300,6 +300,37 @@ const SCREENS = [
   },
   { name: 'dishes-templates', route: '/dishes?v=templates', title: 'Блюда', ready: exists('.cat') },
   { name: 'dishes-categories', route: '/dishes?v=categories', title: 'Блюда', ready: exists('.cat') },
+  // «Кафе» (Р-84): список с «Другим местом», запись с места со звёздами, поиск с «Завести» под найденным.
+  { name: 'dishes-cafe', route: '/dishes?v=cafe', title: 'Блюда', ready: exists('.cafe .fold__btn') },
+  {
+    name: 'dishes-cafe-record',
+    route: '/dishes?v=cafe',
+    title: 'Блюда',
+    ready: exists('.cafe .fold__btn'),
+    steps: [
+      [tap('.cafe .fold__btn', 'Кофейня'), exists('.cafe section .btn')],
+      [tap('.cafe section .btn','Записать здесь'), exists('.cafe-here > .chips:not([role]) .chip')],
+      [tap('.cafe-here > .chips:not([role]) .chip'), exists('.cafe-here__last .star-btn')],
+      [tap('.cafe-here__last [aria-label^="4 "]'), exists('.cafe-here__last [aria-pressed="true"]')],
+    ],
+  },
+  {
+    name: 'dishes-cafe-new',
+    route: '/dishes?v=cafe&place=%D0%91%D1%83%D0%BB%D0%BE%D1%87%D0%BD%D0%B0%D1%8F',
+    title: 'Блюда',
+    ready: exists('.cafe-here .search'),
+    steps: [
+      [
+        () =>
+          run(`(() => {
+            const input = document.querySelector('.cafe-here .search')
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'кофе')
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+          })()`),
+        `${exists('.cafe-here .pick__found')} && ${exists('.cafe-here .pick__new')}`,
+      ],
+    ],
+  },
   {
     name: 'dishes-categories-remove',
     route: '/dishes?v=categories',
@@ -628,8 +659,8 @@ const MEASURE = `(() => {
     if (box.height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - box.height) })
   }
 
-  // Блок «Калории», норма и дни калорий на «Неделе», «Заполнить с ИИ», «Как обычно?», карточка после перерыва, «Покупки» на выбранное и «Что приготовить»: кнопки, поля и ссылки — под палец.
-  for (const el of root.querySelectorAll('.kcal a, .kcal button, .kcal input, .norm--kcal button, .week-kcal a, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose,.cook button, .cook input, .cook__fill')) {
+  // Блок «Калории», норма и дни калорий на «Неделе», «Заполнить с ИИ», «Как обычно?», карточка после перерыва, «Кафе», «Покупки» на выбранное и «Что приготовить»: кнопки, поля и ссылки — под палец.
+  for (const el of root.querySelectorAll('.cafe button, .cafe input, .cafe-here button, .cafe-here input, .kcal a, .kcal button, .kcal input, .norm--kcal button, .week-kcal a, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose,.cook button, .cook input, .cook__fill')) {
     const { height } = el.getBoundingClientRect()
     if (visible(el) && height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - height) })
   }

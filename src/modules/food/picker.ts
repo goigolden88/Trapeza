@@ -73,19 +73,20 @@ export function searchSections(sections: readonly PickSection[], query: string):
 }
 
 /**
- * Новое блюдо из поиска (Р-36): поиск не нашёл ни одного живого блюда —
- * завести блюдо с названием запроса и записать. Блюдо с таким названием
- * лежит в архиве — вернуть его, а не заводить второе (Р-12). Нашлось хоть
- * одно или запрос пуст — ничего.
+ * Новое блюдо из поиска (Р-36, Р-84): блюда с точно таким названием нет —
+ * завести его и записать, даже если нашлись похожие: «Рис» и «Рис с овощами» —
+ * разные блюда. Блюдо с таким названием лежит в архиве — вернуть его, а не
+ * заводить второе (Р-12). Точное есть или запрос пуст — ничего.
  */
 export type NewDishOffer = { kind: 'create'; name: string } | { kind: 'restore'; dish: Dish } | null
 
-export function newDishOffer(query: string, dishes: readonly Dish[], found: number): NewDishOffer {
+export function newDishOffer(query: string, dishes: readonly Dish[]): NewDishOffer {
   const name = cleanName(query)
-  if (!name || found > 0) return null
+  if (!name) return null
+  // Сначала неархивные: двойник в архиве не должен заслонить живое блюдо.
+  if (findByName(dishes.filter((dish) => !dish.archived), name)) return null
   const archived = findByName(dishes, name)
-  if (archived?.archived) return { kind: 'restore', dish: archived }
-  return archived ? null : { kind: 'create', name }
+  return archived ? { kind: 'restore', dish: archived } : { kind: 'create', name }
 }
 
 /** Сколько блюд в разделах. */

@@ -93,21 +93,30 @@ describe('разделы по категориям — Р-26', () => {
   })
 })
 
-describe('новое блюдо из поиска — Р-36', () => {
+describe('новое блюдо из поиска — Р-36, Р-84', () => {
   const pizza = { ...dish('Пицца'), archived: true }
   const gone = { ...dish('Шаурма'), deleted: true }
 
-  it('поиск пуст — завести с названием запроса без лишних пробелов', () => {
-    expect(newDishOffer('  пицца   с грибами ', [dish('Борщ')], 0)).toEqual({ kind: 'create', name: 'пицца с грибами' })
+  it('ничего похожего — завести с названием запроса без лишних пробелов', () => {
+    expect(newDishOffer('  пицца   с грибами ', [dish('Борщ')])).toEqual({ kind: 'create', name: 'пицца с грибами' })
   })
 
-  it('нашлось хоть одно или запрос пуст — ничего', () => {
-    expect(newDishOffer('бор', [dish('Борщ')], 1)).toBeNull()
-    expect(newDishOffer('   ', [dish('Борщ')], 0)).toBeNull()
+  it('нашлись похожие, а точного нет — завести: «Рис» при «Рис с овощами»', () => {
+    expect(newDishOffer('Рис', [dish('Рис с овощами')])).toEqual({ kind: 'create', name: 'Рис' })
+  })
+
+  it('точное есть — ничего; регистр и пробелы не в счёт; пустой запрос — тоже ничего', () => {
+    const rice = [dish('Рис с овощами'), dish('Рис')]
+    for (const query of ['Рис', 'рис ', 'РИС', '   ']) expect(newDishOffer(query, rice)).toBeNull()
   })
 
   it('то же название в архиве — вернуть его, регистр и «ё» не в счёт; надгробие — заводится заново', () => {
-    expect(newDishOffer('ПИЦЦА', [pizza], 0)).toEqual({ kind: 'restore', dish: pizza })
-    expect(newDishOffer('шаурма', [gone], 0)).toEqual({ kind: 'create', name: 'шаурма' })
+    expect(newDishOffer('ПИЦЦА', [pizza])).toEqual({ kind: 'restore', dish: pizza })
+    expect(newDishOffer('пицца', [pizza, dish('Пицца с грибами')])).toEqual({ kind: 'restore', dish: pizza })
+    expect(newDishOffer('шаурма', [gone])).toEqual({ kind: 'create', name: 'шаурма' })
+  })
+
+  it('двойник в архиве не заслоняет живое блюдо с тем же названием', () => {
+    expect(newDishOffer('пицца', [pizza, { ...dish('Пицца'), id: 'dish:пицца:2' }])).toBeNull()
   })
 })
