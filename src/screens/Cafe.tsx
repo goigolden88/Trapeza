@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Dish, Intake, Meal } from '../app/model.ts'
@@ -133,6 +133,7 @@ type Last = { name: string; record: Intake } | { name: string; blocked: true }
 /**
  * Запись в этом месте (Р-84): тап по блюду — сразу запись на сегодня, в приём
  * по часам или выбранный чипом; под кнопками — что записано и звёзды, по желанию.
+ * Записали найденное поиском — поиск пуст, а «записано» и звёзды сразу под ним.
  */
 function RecordHere({
   name,
@@ -158,12 +159,21 @@ function RecordHere({
   const [shown] = useState(() => placeButtons(place, data.dishes).map((dish) => dish.id))
   // Только «Завести и записать»: повторный тап по блюду — порция.
   const { busy, once } = useOnce()
+  // Сколько раз записали найденное поиском.
+  const [foundTaps, setFoundTaps] = useState(0)
+  const search = useRef<HTMLInputElement>(null)
+  const lastRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     void db.settings.get(MEAL_HOURS_KEY).then((stored) => setHours(readMealHours(stored)))
     // Открыли из низа длинного списка — экран начинается сверху.
     window.scrollTo(0, 0)
   }, [])
+
+  useEffect(() => {
+    // Найденное было длинным, и тапнули внизу — экран доезжает до «записано» сам. Уже видно — стоит на месте.
+    if (foundTaps > 0) lastRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [foundTaps])
 
   const meal = chosen ?? currentMeal(now, hours)
   const present = new Set(recordsAt(dayMeals(data.intake, today)[meal], name).map((record) => record.dishId))
@@ -181,14 +191,36 @@ function RecordHere({
     return done
   }
 
+  /**
+   * Тап по найденному: записалось — поиск пуст, клавиатура убрана, «записано»
+   * и звёзды на виду. Не записалось — набранное остаётся.
+   */
+  async function tapFound(dish: Dish, created = false) {
+    if (!(await tap(dish, created))) return
+    search.current?.blur()
+    setQuery('')
+    setFoundTaps((count) => count + 1)
+  }
+
   async function add(offer: NonNullable<NewDishOffer>) {
     const dish: Dish =
       offer.kind === 'restore'
         ? { ...offer.dish, archived: false }
         : // Заведено в кафе — «не готовится дома» (Р-66): «Покупки» и «Что приготовить» его не ждут.
           { ...createDishFromSearch(data.dishes, offer.name, ulid()), ingredients: [] }
-    if (await tap(dish, true)) setQuery('')
+    await tapFound(dish, true)
   }
+
+  // После тапа по найденному список под полем всё равно сменился, и «записано»
+  // встаёт над кнопками; дальше там и стоит, чтобы кнопки не прыгали. Записывали
+  // только кнопками — под ними, по той же причине.
+  const searching = normName(query) !== ''
+  const onTop = foundTaps > 0 && !searching
+  const lastBlock = last && (
+    <div ref={lastRef} className={onTop ? 'cafe-here__shown cafe-here__shown--top' : 'cafe-here__shown'}>
+      <LastTap last={last} intake={data.intake} save={save} />
+    </div>
+  )
 
   return (
     <section className="block cafe-here">
@@ -214,6 +246,7 @@ function RecordHere({
 
       <h3 className="pick__label">Что взяли</h3>
       <input
+        ref={search}
         className="search"
         type="search"
         name="cafe-search"
@@ -222,14 +255,15 @@ function RecordHere({
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
-      {normName(query) ? (
+      {onTop && lastBlock}
+      {searching ? (
         <PickFound
           query={query}
           sections={pickSections(activeDishes(data.dishes), data.categories, data.intake, meal, today)}
           all={data.dishes}
           present={present}
           busy={busy}
-          onTap={(dish) => void tap(dish)}
+          onTap={(dish) => void tapFound(dish)}
           onAdd={(offer) => void once(() => add(offer))}
         />
       ) : buttons.length > 0 ? (
@@ -238,7 +272,7 @@ function RecordHere({
         <p className="muted">Здесь ещё ничего не записано — наберите название блюда.</p>
       )}
 
-      {last && <LastTap last={last} intake={data.intake} save={save} />}
+      {!onTop && lastBlock}
     </section>
   )
 }

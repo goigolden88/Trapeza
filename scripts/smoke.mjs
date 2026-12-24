@@ -2517,6 +2517,7 @@ async function recordHereScenario(near) {
   await sleep(500)
   const saidNew = await lastTap()
   const chipNew = await run(`${chip(added)} !== undefined`)
+  await foundTapScenario(chip)
   await run('history.back()')
   await sleep(500)
   const back = await run(`({ hash: location.hash, list: document.querySelector('.cafe__other') !== null })`)
@@ -2546,9 +2547,9 @@ async function recordHereScenario(near) {
     `${JSON.stringify(homeBefore)} → ${JSON.stringify(rows)}; ${JSON.stringify(newRows)}`,
   )
 
-  // ─ Уборка: две записи и блюдо.
+  // ─ Уборка: три записи и блюдо.
   await act(`window.confirm = () => true`)
-  for (const text of [`Щи · 2 порции · ★4 · ${near}`, `${added} · ${near}`]) {
+  for (const text of [`Щи · 2 порции · ★4 · ${near}`, `${added} · ${near}`, `Компот · ${near}`]) {
     await act(`[...document.querySelectorAll('[aria-label^="Поправить: "]')].find((el) => el.textContent.trim() === ${JSON.stringify(text)})?.click()`)
     await sleep(400)
     await act(`byText('button', 'Удалить')?.click()`)
@@ -2569,6 +2570,73 @@ async function recordHereScenario(near) {
     'блюдо, заведённое в кафе, — «не готовится дома» — Р-84',
     listed.endsWith('· состав') && has(notAtHome, 'не готовится дома') && gone === true,
     `«${listed}»; ${line(notAtHome, 'Состав')}; удалено ${gone}`,
+  )
+}
+
+/**
+ * Тап по найденному поиском на «Кафе» (Р-84) — на телефоне 360 × 640 и со дна
+ * списка найденного: поиск пуст, а «записано» и звёзды видны без прокрутки.
+ * До того — тап, на котором запись в базу не удалась: набранное остаётся.
+ * Пишет «Компот» в это место; стирает тот, кто позвал.
+ */
+async function foundTapScenario(chip) {
+  await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 2, mobile: true })
+  const query = 'о'
+  const look = () => run(`(() => {
+    const floor = document.querySelector('.tabs').getBoundingClientRect().top
+    const seen = [...document.querySelectorAll('.cafe-here .search, .cafe-here__last p, .cafe-here__last .star-btn')]
+      .map((el) => el.getBoundingClientRect())
+    return {
+      query: document.querySelector('.cafe-here .search').value,
+      said: document.querySelector('.cafe-here__last p')?.textContent.trim() ?? '',
+      stars: document.querySelectorAll('.cafe-here__last .star-btn').length,
+      hidden: seen.filter((box) => box.top < 0 || box.bottom > floor).length,
+      typing: document.activeElement?.matches('input') ?? false,
+      error: document.querySelector('.error')?.textContent.trim() ?? '',
+    }
+  })()`)
+  const tapFound = () => act(`
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    ${chip('Компот')}?.click()
+  `)
+
+  await act(`
+    const input = document.querySelector('.cafe-here .search')
+    input.focus()
+    set(input, ${JSON.stringify(query)})
+  `)
+  await waitFor(`document.querySelector('.cafe-here .pick__found') !== null`, 'найденное на «Кафе»')
+  await run(`(() => {
+    window.__put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'intake') throw new Error('место кончилось')
+      return window.__put.apply(this, args)
+    }
+  })()`)
+  await tapFound()
+  await sleep(600)
+  const failed = await look()
+  await run(`(() => { IDBObjectStore.prototype.put = window.__put })()`)
+
+  await tapFound()
+  await sleep(800)
+  const done = await look()
+  const fit = await atWidths([320, 360, 768], fitOf('.cafe-here button, .cafe-here h2, .cafe-here p, .cafe-here input'))
+  check(
+    'тап по найденному на «Кафе», 360 × 640: поиск пуст, «записано» и звёзды видны без прокрутки, клавиатуру ничто не держит — Р-84',
+    done?.query === '' &&
+      done.said.startsWith('Компот — записано в ') &&
+      done.stars === 5 &&
+      done.hidden === 0 &&
+      done.typing === false &&
+      done.error === '' &&
+      fit.every(({ seen }) => fits(seen)),
+    `${JSON.stringify(done)}; ${JSON.stringify(fit)}`,
+  )
+  check(
+    'запись не удалась — на «Кафе» набранное остаётся, «записано» нет — Р-84',
+    failed?.query === query && failed.said === '' && failed.error !== '',
+    JSON.stringify(failed),
   )
 }
 

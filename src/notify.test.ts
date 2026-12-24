@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Intake, Skip } from './app/model.ts'
 import { db } from './app/core.ts'
 import { addDays } from './shared/core/dates.ts'
+import { MAIN_MEALS, skippedKeys } from './modules/food/skips.ts'
+import { unansweredMeals } from './modules/food/usual.ts'
 import { reminders } from './notify.ts'
 
 /**
@@ -12,7 +14,8 @@ import { reminders } from './notify.ts'
  */
 
 const at = '2026-12-21T18:00:00.000Z'
-const MONDAY = '2026-12-21'
+const SUNDAY = '2026-12-20'
+const MONDAY ='2026-12-21'
 const TUESDAY = '2026-12-22'
 const WEDNESDAY = '2026-12-23'
 const THURSDAY = '2026-12-24'
@@ -54,6 +57,8 @@ async function reminder(day: string): Promise<{ title: string; body: string } | 
 
 describe('тишина после трёх пустых дней — Р-77', () => {
   it('последняя запись за понедельник: вторник, среда, четверг — зовёт, с пятницы — тишина', async () => {
+    // Учёт шёл и до понедельника: иначе о нём самом не напоминают — Р-85.
+    await db.put('intake', eaten(SUNDAY))
     await db.put('intake', eaten(MONDAY))
     const first = await reminder(TUESDAY)
     expect(first?.title).toBe('Вчера не записаны: завтрак, ужин')
@@ -79,6 +84,7 @@ describe('тишина после трёх пустых дней — Р-77', () 
   })
 
   it('одни отметки «Не было» — тоже запись: счёт от них', async () => {
+    await db.put('skips', skipped(SUNDAY))
     await db.put('skips', skipped(MONDAY))
     expect((await reminder(TUESDAY))?.title).toBe('Вчера не записаны: завтрак, обед')
     expect((await reminder(THURSDAY))?.body).toContain(LAST)
@@ -101,6 +107,45 @@ describe('тишина после трёх пустых дней — Р-77', () 
     await db.put('skips', skipped('2026-12-30'))
     await db.put('intake', eaten('2026-12-30'))
     expect(await reminder(FRIDAY)).toBeNull()
+  })
+})
+
+describe('о вчерашнем — только когда о нём спрашивает «Как обычно?» — Р-85', () => {
+  const SATURDAY = addDays(FRIDAY, 1)
+  const NOTHING_TODAY = 'Сегодня ничего не записано'
+
+  /** Дни, о которых в этот день спрашивает «Как обычно?», — тем же чтением, что у экрана. */
+  async function asksYesterday(day: string): Promise<boolean> {
+    const [intake, skips] = await Promise.all([db.getAll('intake'), db.getAll('skips')])
+    return unansweredMeals(intake, day, 'dinner', skippedKeys(skips, intake), MAIN_MEALS).some((row) => row.date !== day)
+  }
+
+  it('вернулся после долгого перерыва: назавтра о дне возвращения не напоминает', async () => {
+    await db.put('intake', eaten('2026-12-01'))
+    await db.put('intake', eaten(FRIDAY))
+    expect(await reminder(FRIDAY)).toBeNull()
+    expect((await reminder(SATURDAY))?.title).toBe(NOTHING_TODAY)
+    await db.put('intake', eaten(SATURDAY))
+    expect(await reminder(SATURDAY)).toBeNull()
+  })
+
+  it('перерыв ровно на границе: вернулся в пятницу и записал — про четверг молчит', async () => {
+    await db.put('intake', eaten(MONDAY))
+    await db.put('intake', eaten(FRIDAY))
+    expect(await reminder(FRIDAY)).toBeNull()
+  })
+
+  it('напоминание и экран согласны в каждый день — с перерывом, без него и в первый день учёта', async () => {
+    for (const day of [addDays(MONDAY, -9), addDays(MONDAY, -5), MONDAY, FRIDAY, SATURDAY]) await db.put('intake', eaten(day))
+    const days = Array.from({ length: 16 }, (_, i) => addDays(MONDAY, i - 9))
+    const reminded = []
+    const asked = []
+    for (const day of days) {
+      reminded.push([day, (await reminder(day))?.title.startsWith('Вчера не запис') ?? false])
+      asked.push([day, await asksYesterday(day)])
+    }
+    expect(reminded).toEqual(asked)
+    expect(asked.some(([, asks]) => asks)).toBe(true)
   })
 })
 

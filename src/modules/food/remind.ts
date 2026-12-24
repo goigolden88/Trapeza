@@ -1,7 +1,9 @@
 /**
  * О чём напоминает учёт еды (Р-30): сегодня ничего не записано или вчера не
  * записан основной приём и у него нет отметки «Не было» (Р-29, Р-59).
- * Снятый в «Основных приёмах» приём не напоминается.
+ * Снятый в «Основных приёмах» приём не напоминается. О вчерашнем судит то же
+ * правило, что у «Как обычно?» (`missedYesterday`, Р-85): о перерыве —
+ * ни слова, как и на экране.
  *
  * Вчерашний день, а не сегодняшние приёмы: без звонка проверку будит браузер,
  * время выбирает он, и в одиннадцать утра «обед не записан» было бы ложью.
@@ -15,10 +17,10 @@
  * «Проверить», и на дни вперёд, когда ставится план звонков.
  */
 
-import { addDays, isDateStr, type DateStr } from '../../shared/core/dates.ts'
+import { isDateStr, type DateStr } from '../../shared/core/dates.ts'
 import type { Intake, Meal, Skip } from '../../app/model.ts'
 import { MEAL_NAMES } from './labels.ts'
-import { missedMeals } from './usual.ts'
+import { missedYesterday } from './usual.ts'
 
 export type Notice = { title: string; body: string }
 
@@ -72,7 +74,7 @@ function unfilled(
   skipped: readonly string[],
   mains: readonly Meal[],
 ): Notice | null {
-  const missed = missedMeals(intake, addDays(today, -1), mains, skipped)
+  const missed = missedYesterday(intake, skipped, today, mains)
   const todayEmpty = !intake.some((record) => !record.deleted && record.date === today)
 
   if (missed.length > 0) {

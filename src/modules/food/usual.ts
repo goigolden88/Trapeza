@@ -1,6 +1,6 @@
 /**
  * «Как обычно?» (Р-29): о каких приёмах спросить при открытии и что
- * предложить. О пропуске судит и напоминание (Р-30), и срез (Р-55): приём
+ * предложить. О пропуске судит и напоминание (Р-30, Р-85), и срез (Р-55): приём
  * без записи, без отметки «Не было» и из основных (Р-59). О каком дне
  * спрашивать вообще и когда «Сегодня» молчит — тоже здесь (Р-80).
  *
@@ -41,7 +41,7 @@ export type Unanswered = { date: DateStr; meal: Meal }
 /**
  * Приёмы дня без живых записей и без отметки «Не было» — в порядке `meals`.
  * `skipped` — ключи `skipKey` действующих отметок (`skippedKeys`). Его же
- * зовут напоминание (Р-30) и срез (Р-55).
+ * зовёт срез (Р-55); напоминание — через `missedYesterday`.
  */
 export function missedMeals(
   intake: readonly Intake[],
@@ -67,8 +67,8 @@ function hasEntry(intake: readonly Intake[], skipped: readonly string[], date: D
 /**
  * Спрашивать ли о дне (Р-80): только если перед ним учёт шёл — за
  * `SILENT_AFTER` дней до него есть хоть одна запись, еда или «Не было». Иначе
- * это перерыв, а не забытый приём. Правило одно для «Как обычно?» и среза;
- * порог — общий с молчанием напоминания (Р-77).
+ * это перерыв, а не забытый приём. Правило одно для «Как обычно?», напоминания
+ * и среза; порог — общий с молчанием напоминания (Р-77).
  */
 export function asksAbout(intake: readonly Intake[], skipped: readonly string[], date: DateStr): boolean {
   for (let ago = 1; ago <= SILENT_AFTER; ago++) {
@@ -92,10 +92,29 @@ export function isQuiet(intake: readonly Intake[], skipped: readonly string[], t
 }
 
 /**
- * О каких приёмах спросить (Р-29): вчера — основные приёмы без записей;
- * сегодня — те же до текущего приёма. О дне после перерыва — ни о каких
- * (`asksAbout`, Р-80). Отмеченные «Не было» и снятые в «Основных приёмах» —
- * нет (Р-59). Вчерашние первыми: по порядку дня.
+ * О каких вчерашних приёмах спрашивать — одно правило на «Как обычно?»
+ * и напоминание (Р-85). Учёт шёл и перед вчера, и перед сегодня: если перед
+ * сегодня был перерыв, вчера — его часть, и карточка уже сказала, что прошлые
+ * дни заполнять не нужно; первая запись после возвращения этого не отменяет.
+ *
+ * Судит по записям за `SILENT_AFTER` дней до вчера: столько их и нужно прочитать.
+ */
+export function missedYesterday(
+  intake: readonly Intake[],
+  skipped: readonly string[],
+  today: DateStr,
+  mains: readonly Meal[],
+): Meal[] {
+  const yesterday = addDays(today, -1)
+  if (!asksAbout(intake, skipped, today) || !asksAbout(intake, skipped, yesterday)) return []
+  return missedMeals(intake, yesterday, MAIN_MEALS.filter((meal) => mains.includes(meal)), skipped)
+}
+
+/**
+ * О каких приёмах спросить (Р-29): вчера — основные приёмы без записей
+ * (`missedYesterday`); сегодня — те же до текущего приёма. О дне после
+ * перерыва — ни о каких (`asksAbout`, Р-80). Отмеченные «Не было» и снятые
+ * в «Основных приёмах» — нет (Р-59). Вчерашние первыми: по порядку дня.
  */
 export function unansweredMeals(
   intake: readonly Intake[],
@@ -104,12 +123,10 @@ export function unansweredMeals(
   skipped: readonly string[],
   mains: readonly Meal[],
 ): Unanswered[] {
-  const yesterday = addDays(today, -1)
-  const asked = MAIN_MEALS.filter((meal) => mains.includes(meal))
-  const before = MAIN_MEALS.slice(0, Math.max(0, MAIN_MEALS.indexOf(current))).filter((meal) => asked.includes(meal))
-  const missed = (date: DateStr, meals: readonly Meal[]): Unanswered[] =>
-    asksAbout(intake, skipped, date) ? missedMeals(intake, date, meals, skipped).map((meal) => ({ date, meal })) : []
-  return [...missed(yesterday, asked), ...missed(today, before)]
+  const before = MAIN_MEALS.slice(0, Math.max(0, MAIN_MEALS.indexOf(current))).filter((meal) => mains.includes(meal))
+  const missedToday = asksAbout(intake, skipped, today) ? missedMeals(intake, today, before, skipped) : []
+  const on = (date: DateStr, meals: readonly Meal[]) => meals.map((meal): Unanswered => ({ date, meal }))
+  return [...on(addDays(today, -1), missedYesterday(intake, skipped, today, mains)), ...on(today, missedToday)]
 }
 
 // ─── Что предложить ────────────────────────────────────────────────────────

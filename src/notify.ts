@@ -26,12 +26,13 @@ export const reminders = createReminders(
     // Ядро зовёт правило и на дни вперёд — ими ставится план звонков, поэтому
     // здесь только чтение.
     async topics(day) {
-      // Правилу нужны вчера и сегодня, молчанию — дни, пока ещё зовёт: раньше
-      // них запись это или пусто, всё равно тишина. По индексу даты, а не всё
-      // хранилище (Я-08 «FamilyCore»). Отметки «Не было» и основные приёмы —
+      // Правилу о вчерашнем нужны дни до вчера — шёл ли учёт (Р-85); молчанию
+      // хватило бы и на день меньше. По индексу даты, а не всё хранилище
+      // (Я-08 «FamilyCore»). Отметки «Не было» и основные приёмы —
       // синхронизируемые записи (Р-59), их единицы: читаются целиком.
+      const yesterday = addDays(day, -1)
       const [intake, skips, meals] = await Promise.all([
-        db.getByIndex('intake', 'date', { from: addDays(day, -SILENT_AFTER), to: day }),
+        db.getByIndex('intake', 'date', { from: addDays(yesterday, -SILENT_AFTER), to: day }),
         db.getAll('skips'),
         db.getAll('meals'),
       ])
