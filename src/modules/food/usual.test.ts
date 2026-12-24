@@ -240,6 +240,25 @@ describe('перерыв в учёте — Р-80', () => {
     expect(askedDays(intake, '2026-10-07')).toEqual(['2026-10-06', '2026-10-07'])
   })
 
+  it('перерыв ровно на границе: вернулся в пятницу — после первой записи про четверг не спрашивают — Р-85', () => {
+    expect(isQuiet(last, [], friday)).toBe(true)
+    const back = [...last, eaten(friday, 'breakfast', 'каша')]
+    expect(isQuiet(back, [], friday)).toBe(false)
+    expect(askedDays(back, friday)).toEqual([])
+    // Первая запись дня — и отметка «Не было».
+    expect(askedDays(last, friday, [skipKey(friday, 'breakfast')])).toEqual([])
+    // Днём раньше перерыва ещё нет: про вчера спрашивают и после записи.
+    expect(askedDays([...last, eaten(thursday, 'breakfast', 'каша')], thursday)).toEqual([wednesday, thursday])
+  })
+
+  it('четверг дописан руками — учёт шёл, про его остальные приёмы спрашивают — Р-85', () => {
+    const intake = [...last, eaten(thursday, 'breakfast', 'каша')]
+    expect(unansweredMeals(intake, friday, 'breakfast', [], MAIN_MEALS)).toEqual([
+      { date: thursday, meal: 'lunch' },
+      { date: thursday, meal: 'dinner' },
+    ])
+  })
+
   it('удалённая запись — не запись: ни для вопросов, ни для истории', () => {
     const gone = [eaten(monday, 'lunch', 'суп', { deleted: true })]
     expect(asksAbout(gone, [], tuesday)).toBe(false)

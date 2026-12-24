@@ -517,7 +517,25 @@
   overflow-wrap: break-word;
 }
 
-/* Что записано и звёзды — под кнопками, отдельно от них. */
+/* Что записано и звёзды — под кнопками, отдельно от них. Экран доезжает до них
+   с запасом: снизу — панель вкладок, сверху — поле поиска над ними. */
+.cafe-here__shown {
+  scroll-margin-top: 5rem;
+  scroll-margin-bottom: calc(var(--tabs-height) + env(safe-area-inset-bottom, 0px) + 0.75rem);
+}
+
+/* После записи найденного поиском — между полем и кнопками. */
+.cafe-here__shown--top {
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.cafe-here__shown--top .cafe-here__last {
+  padding-top: 0;
+  border-top: 0;
+}
+
 .cafe-here__last {
   margin: 0;
   padding-top: 0.75rem;

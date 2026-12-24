@@ -332,6 +332,42 @@ const SCREENS = [
     ],
   },
   {
+    // Записано найденное поиском, тапом со дна списка: поиск пуст, «записано» и звёзды — над панелью вкладок.
+    name: 'dishes-cafe-found',
+    route: '/dishes?v=cafe',
+    title: 'Блюда',
+    ready: exists('.cafe .fold__btn'),
+    steps: [
+      [tap('.cafe .fold__btn', 'Кофейня'), exists('.cafe section .btn')],
+      [tap('.cafe section .btn', 'Записать здесь'), exists('.cafe-here .search')],
+      [() => resize(PHONE_SHOT, 640), `innerHeight === 640`],
+      [
+        () =>
+          run(`(() => {
+            const input = document.querySelector('.cafe-here .search')
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'а')
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+          })()`),
+        `document.querySelectorAll('.cafe-here .pick__found .chip').length > 10`,
+      ],
+      [
+        () =>
+          run(`(() => {
+            scrollTo(0, document.documentElement.scrollHeight)
+            const found = [...document.querySelectorAll('.cafe-here .pick__found .chip')]
+            found.at(-1).click()
+          })()`),
+        `(() => {
+          const stars = document.querySelector('.cafe-here__last .stars')?.getBoundingClientRect()
+          const said = document.querySelector('.cafe-here__last p')?.getBoundingClientRect()
+          const roof = document.querySelector('.demo-bar').getBoundingClientRect().bottom
+          return document.querySelector('.cafe-here .search').value === '' && said?.top >= roof &&
+            stars?.bottom <= document.querySelector('.tabs').getBoundingClientRect().top
+        })()`,
+      ],
+    ],
+  },
+  {
     name: 'dishes-categories-remove',
     route: '/dishes?v=categories',
     title: 'Блюда',

@@ -13,6 +13,9 @@ function eaten(date: string, meal: Intake['meal'], fields: Partial<Intake> = {})
   return { id: `i${next}`, updatedAt: at, date, meal, dishId: 'dish:каша', ...fields }
 }
 
+/** Учёт шёл и до вчера: без этого о вчерашнем не напоминают вовсе — Р-85. */
+const before = eaten('2026-09-17', 'snack')
+
 const fullYesterday = [eaten(yesterday, 'breakfast'), eaten(yesterday, 'lunch'), eaten(yesterday, 'dinner')]
 
 describe('напоминание о незаполненном дне — Р-30', () => {
@@ -28,7 +31,7 @@ describe('напоминание о незаполненном дне — Р-30'
   })
 
   it('вчера не записан один приём — называется; перекус вчера не в счёт', () => {
-    const intake = [eaten(yesterday, 'breakfast'), eaten(yesterday, 'lunch'), eaten(yesterday, 'snack'), eaten(today, 'breakfast')]
+    const intake = [before, eaten(yesterday, 'breakfast'), eaten(yesterday, 'lunch'), eaten(yesterday, 'snack'), eaten(today, 'breakfast')]
     expect(unfilledNotice(intake, today, [], MAIN_MEALS)).toEqual({
       title: 'Вчера не записан: ужин',
       body: 'На «Сегодня» — «Как обычно?» одним тапом.',
@@ -36,22 +39,28 @@ describe('напоминание о незаполненном дне — Р-30'
   })
 
   it('вчера пропущено несколько и сегодня пусто — всё в одном уведомлении', () => {
-    expect(unfilledNotice([eaten(yesterday, 'lunch')], today, [], MAIN_MEALS)).toEqual({
+    expect(unfilledNotice([before, eaten(yesterday, 'lunch')], today, [], MAIN_MEALS)).toEqual({
       title: 'Вчера не записаны: завтрак, ужин',
       body: 'И сегодня пока ничего. На «Сегодня» — «Как обычно?» одним тапом.',
     })
   })
 
   it('«Не было» — не пропуск; удалённая запись — не запись', () => {
-    const intake = [eaten(yesterday, 'breakfast'), eaten(yesterday, 'lunch', { deleted: true }), eaten(today, 'lunch')]
+    const intake = [before, eaten(yesterday, 'breakfast'), eaten(yesterday, 'lunch', { deleted: true }), eaten(today, 'lunch')]
     expect(unfilledNotice(intake, today, [skipKey(yesterday, 'dinner')], MAIN_MEALS)?.title).toBe('Вчера не записан: обед')
     expect(unfilledNotice(intake, today, [skipKey(yesterday, 'dinner'), skipKey(yesterday, 'lunch')], MAIN_MEALS)).toBeNull()
   })
 
   it('снятый в «Основных приёмах» — не пропуск — Р-59', () => {
-    const intake = [eaten(yesterday, 'lunch'), eaten(yesterday, 'dinner'), eaten(today, 'lunch')]
+    const intake = [before, eaten(yesterday, 'lunch'), eaten(yesterday, 'dinner'), eaten(today, 'lunch')]
     expect(unfilledNotice(intake, today, [], MAIN_MEALS)?.title).toBe('Вчера не записан: завтрак')
     expect(unfilledNotice(intake, today, [], ['lunch', 'dinner'])).toBeNull()
+  })
+
+  it('перед вчера записей не было — о вчера ни слова, о пустом сегодня — как всегда — Р-85', () => {
+    const intake = [eaten('2026-08-01', 'lunch'), eaten(yesterday, 'lunch')]
+    expect(unfilledNotice(intake, today, [], MAIN_MEALS)?.title).toBe('Сегодня ничего не записано')
+    expect(unfilledNotice([...intake, eaten(today, 'lunch')], today, [], MAIN_MEALS)).toBeNull()
   })
 
   it('в последний раз — сказано, что дальше тишина; не о чем — и сказать нечего — Р-77', () => {
