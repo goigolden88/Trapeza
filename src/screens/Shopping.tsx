@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
 import type { Dish } from '../app/model.ts'
@@ -6,18 +6,22 @@ import { stepCook, weekDishes, type WeekDish } from '../modules/food/cook.ts'
 import { FILL_INGREDIENTS_PATH } from '../modules/food/fill.ts'
 import { AISLE_NAMES } from '../modules/food/ingredients.ts'
 import {
+  ARCHIVED_MISSING_TEXT,
   arrangeLines,
   assumedText,
   basisText,
   BOUGHT_DAY_KEY,
   BOUGHT_KEY,
   DEFAULT_SHOPPING_DAYS,
+  editBought,
+  editKeys,
   EMPTY_TEXT,
   fewText,
   groupTotal,
   HOME_KEY,
   leftOutText,
   lineQuantity,
+  missingDishText,
   missingText,
   notAtHomeText,
   pastTripText,
@@ -35,6 +39,7 @@ import {
   usualTitle,
   type MissingDish,
   type Shopping as UsualShopping,
+  type StoredMarks,
 } from '../modules/food/shopping.ts'
 import { useFood, writeCook, type Food } from '../modules/food/useFood.ts'
 import type { DateStr } from '../shared/core/dates.ts'
@@ -56,7 +61,7 @@ function DishLinks({ dishes }: { dishes: readonly MissingDish[] }) {
       {dishes.map((dish) => (
         <li key={dish.id}>
           <Link className="shop__dish" to={dishSearch(dish)}>
-            {dish.name}
+            {missingDishText(dish)}
           </Link>
         </li>
       ))}
@@ -178,76 +183,118 @@ type Marks = {
   setAtHome: (key: string, on: boolean) => void
 }
 
+/** Правка отметок: из лежащих сейчас — новые. Чистая: применяется и к базе, и к показанному. */
+type MarkEdit = (marks: StoredMarks) => StoredMarks
+
+/** Очередь чтений и записей отметок — одна на окно: уход с экрана начатое не обгоняет. */
+let queue: Promise<void> = Promise.resolve()
+
+/** Ставит в очередь. Свои ошибки `work` ловит сам. */
+function inTurn(work: () => Promise<void>) {
+  queue = queue.then(work)
+}
+
+async function readMarks(): Promise<StoredMarks> {
+  const [home, bought, day] = await Promise.all([
+    db.settings.get(HOME_KEY),
+    db.settings.get(BOUGHT_KEY),
+    db.settings.get(BOUGHT_DAY_KEY),
+  ])
+  return { home: readKeys(home), bought: readKeys(bought), day: readDay(day) }
+}
+
+/**
+ * Правка поверх того, что лежит в базе сейчас (Р-92); пишется только изменённое.
+ * Сначала отметки, потом день: оборвись запись посередине — новая отметка
+ * окажется под «Вернуть», а не прежние молча оживут.
+ */
+async function writeMarks(edit: MarkEdit): Promise<StoredMarks> {
+  const now = await readMarks()
+  const next = edit(now)
+  if (next.home !== now.home) await db.settings.set(HOME_KEY, next.home)
+  if (next.bought !== now.bought) await db.settings.set(BOUGHT_KEY, next.bought)
+  if (next.day !== now.day) await db.settings.set(BOUGHT_DAY_KEY, next.day)
+  return next
+}
+
 /**
  * Отметки из настроек устройства — они не синхронизируются. `ready: false` — ещё
  * читаются. Прежний поход решается при показе (Р-89): открытый экран ничего не
- * пишет, забывает прежнее только новая отметка.
+ * пишет, забывает прежнее только новая отметка. О настройках ядро соседнему окну
+ * не говорит, поэтому отметки перечитываются при возврате в окно (Р-92).
  */
 function useMarks(today: DateStr): { ready: false; error: string } | ({ ready: true } & Marks) {
-  const [home, setHome] = useState<string[] | null>(null)
-  const [stored, setStored] = useState<string[] | null>(null)
-  const [day, setDay] = useState<DateStr | null>(null)
-  const [error, setError] = useState('')
+  const [stored, setStored] = useState<StoredMarks | null>(null)
+  const [readError, setReadError] = useState('')
+  const [writeError, setWriteError] = useState('')
+  /** Что лежит в базе, насколько известно, и правки, которые туда ещё не дошли. */
+  const known = useRef<StoredMarks | null>(null)
+  const pending = useRef<readonly MarkEdit[]>([])
+
+  /** На экране — лежащее в базе и поверх него тапы, которые ещё пишутся: тап виден сразу. */
+  function show() {
+    if (known.current) setStored(pending.current.reduce((marks, edit) => edit(marks), known.current))
+  }
 
   useEffect(() => {
-    void Promise.all([db.settings.get(HOME_KEY), db.settings.get(BOUGHT_KEY), db.settings.get(BOUGHT_DAY_KEY)]).then(
-      ([storedHome, storedBought, storedDay]) => {
-        setHome(readKeys(storedHome))
-        setStored(readKeys(storedBought))
-        setDay(readDay(storedDay))
-      },
-      (failure: unknown) => setError(describe(failure)),
-    )
+    const refresh = () =>
+      inTurn(async () => {
+        try {
+          known.current = await readMarks()
+          setReadError('')
+          show()
+        } catch (failure) {
+          setReadError(describe(failure))
+        }
+      })
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh()
+    }
+    refresh()
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', refresh)
+    }
   }, [])
 
-  /** Пишет настройки по порядку; не записалась одна — следующие не трогает. */
-  async function store(...entries: [key: string, value: string[] | DateStr][]) {
-    setError('')
-    try {
-      for (const [key, value] of entries) await db.settings.set(key, value)
-    } catch (failure) {
-      setError(describe(failure))
-    }
+  function change(edit: MarkEdit) {
+    setWriteError('')
+    pending.current = [...pending.current, edit]
+    show()
+    inTurn(async () => {
+      try {
+        known.current = await writeMarks(edit)
+      } catch (failure) {
+        setWriteError(describe(failure))
+        // Часть могла записаться; не прочиталось и это — остаётся известное до тапа.
+        known.current = await readMarks().catch(() => known.current)
+      }
+      pending.current = pending.current.filter((each) => each !== edit)
+      show()
+    })
   }
 
-  if (home === null || stored === null) return { ready: false, error }
-  const same = sameTrip(day, today)
-  const bought = same ? stored : []
-
-  function saveBought(next: string[]) {
-    setStored(next)
-    void store([BOUGHT_KEY, next])
-  }
-
-  /**
-   * Сначала отметки, потом день: оборвись запись посередине — новая отметка
-   * окажется под «Вернуть», а не прежние молча оживут.
-   */
-  function mark(key: string) {
-    const next = [...bought, key]
-    setStored(next)
-    setDay(today)
-    void store([BOUGHT_KEY, next], [BOUGHT_DAY_KEY, today])
-  }
+  const error = writeError || readError
+  if (stored === null) return { ready: false, error }
+  const same = sameTrip(stored.day, today)
+  const bought = same ? stored.bought : []
 
   return {
     ready: true,
-    home,
+    home: stored.home,
     bought,
-    past: same ? [] : stored,
-    pastText: pastTripText(day, today),
+    past: same ? [] : stored.bought,
+    pastText: pastTripText(stored.day, today),
     error,
-    toggleBought: (key) => (bought.includes(key) ? saveBought(bought.filter((each) => each !== key)) : mark(key)),
-    clearBought: () => saveBought([]),
-    restoreBought: () => {
-      setDay(today)
-      void store([BOUGHT_DAY_KEY, today])
+    toggleBought: (key) => {
+      const on = !bought.includes(key)
+      change((marks) => editBought(marks, key, on, today))
     },
-    setAtHome: (key, on) => {
-      const next = on ? [...home, key] : home.filter((each) => each !== key)
-      setHome(next)
-      void store([HOME_KEY, next])
-    },
+    clearBought: () => change((marks) => ({ ...marks, bought: [] })),
+    restoreBought: () => change((marks) => ({ ...marks, day: today })),
+    setAtHome: (key, on) => change((marks) => ({ ...marks, home: editKeys(marks.home, key, on) })),
   }
 }
 
@@ -419,9 +466,13 @@ function Usual({ list, days, marks }: { list: UsualShopping; days: number; marks
       {list.notAtHome > 0 && <p className="muted">{notAtHomeText(list.notAtHome)}</p>}
       {list.missing.length > 0 && (
         <Fold id="shopping:missing" title={missingText(list.missing.length)} folded sub>
-          <Link className="shop__fill" to={FILL_INGREDIENTS_PATH}>
-            Заполнить все с ИИ
-          </Link>
+          {/* Архивных ИИ не спрашивает (Р-79): ссылка — когда есть кого, об архиве сказано (Р-92). */}
+          {list.missing.some((each) => !each.archived) && (
+            <Link className="shop__fill" to={FILL_INGREDIENTS_PATH}>
+              Заполнить все с ИИ
+            </Link>
+          )}
+          {list.missing.some((each) => each.archived) && <p className="muted">{ARCHIVED_MISSING_TEXT}</p>}
           <p className="muted">Тап по названию — блюдо на «Блюдах»: там видно, чего не хватает.</p>
           <DishLinks dishes={list.missing} />
         </Fold>

@@ -471,6 +471,26 @@ const SCREENS = [
     ],
   },
   {
+    // Компот без состава убран в архив (Р-92): в списке без состава — с пометкой, под ссылкой — строка об архиве.
+    name: 'shopping-archived',
+    route: '/dishes?q=%D0%9A%D0%BE%D0%BC%D0%BF%D0%BE%D1%82',
+    title: 'Блюда',
+    ready: exists('.cat__name'),
+    steps: [
+      [tap('.cat__name', 'Компот'), exists('.cat__body')],
+      [tap('.cat__body button', 'В архив'), `!${exists('.cat__body')}`],
+      [
+        () => run(`location.hash = '/shopping?v=usual'`),
+        `${exists('.shop-item')} && [...document.querySelectorAll('.fold__btn')].some((el) => /без состава/.test(el.textContent))`,
+      ],
+      [
+        () =>
+          run(`[...document.querySelectorAll('.fold__btn')].find((el) => /без состава/.test(el.textContent)).click()`),
+        `[...document.querySelectorAll('.shop__missing .shop__dish')].some((el) => el.textContent.trim() === 'Компот (в архиве)')`,
+      ],
+    ],
+  },
+  {
     // «Что приготовить» (Р-81): список недели, давний плов с раскрытым рецептом, лазанья — в блоке «ещё не ели».
     name: 'shopping-cook',
     route: '/shopping?v=cook',
@@ -744,7 +764,7 @@ const MEASURE = `(() => {
   }
 
   // Блок «Калории», норма и дни калорий на «Неделе», «Заполнить с ИИ», «Как обычно?», карточка после перерыва, «Кафе», «Покупки» на выбранное, «Что приготовить» и вопрос «Набранное не сохранено»: кнопки, поля и ссылки — под палец.
-  for (const el of root.querySelectorAll('.leave button, .cafe button, .cafe input, .cafe-here button, .cafe-here input, .kcal a, .kcal button, .kcal input, .norm--kcal button, .week-kcal a, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose, .shop__past button, .cook button, .cook input, .cook__fill, .shop__fill')) {
+  for (const el of root.querySelectorAll('.leave button, .cafe button, .cafe input, .cafe-here button, .cafe-here input, .kcal a, .kcal button, .kcal input, .norm--kcal button, .week-kcal a, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose, .shop__past button, .cook button, .cook input, .cook__fill, .shop__fill, .shop__missing a')) {
     const { height } = el.getBoundingClientRect()
     if (visible(el) && height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - height) })
   }
