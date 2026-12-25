@@ -724,7 +724,7 @@ const MEASURE = `(() => {
   }
 
   // Блок «Калории», норма и дни калорий на «Неделе», «Заполнить с ИИ», «Как обычно?», карточка после перерыва, «Кафе», «Покупки» на выбранное и «Что приготовить»: кнопки, поля и ссылки — под палец.
-  for (const el of root.querySelectorAll('.cafe button, .cafe input, .cafe-here button, .cafe-here input, .kcal a, .kcal button, .kcal input, .norm--kcal button, .week-kcal a, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose, .shop__past button, .cook button, .cook input, .cook__fill')) {
+  for (const el of root.querySelectorAll('.cafe button, .cafe input, .cafe-here button, .cafe-here input, .kcal a, .kcal button, .kcal input, .norm--kcal button, .week-kcal a, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose, .shop__past button, .cook button, .cook input, .cook__fill, .shop__fill')) {
     const { height } = el.getBoundingClientRect()
     if (visible(el) && height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - height) })
   }

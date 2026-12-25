@@ -1160,6 +1160,13 @@ span.plan-item__text {
   min-height: 44px;
 }
 
+/* По ссылке экран доезжает до блока сам, вместе с заголовком (Р-90): сверху —
+   место полосе демо, снизу — панели вкладок. */
+.block:has(> .fill-block) {
+  scroll-margin-top: 4rem;
+  scroll-margin-bottom: calc(var(--tabs-height) + env(safe-area-inset-bottom, 0px) + 0.75rem);
+}
+
 .kcal__form {
   margin: 0.5rem 0;
 }
@@ -1379,7 +1386,9 @@ span.plan-item__text {
   margin: 0.75rem 0 0;
 }
 
-.cook__fill {
+/* Ссылка к «Заполнить с ИИ» — отсюда и с «Покупок» (Р-90): под палец. */
+.cook__fill,
+.shop__fill {
   display: inline-flex;
   align-items: center;
   min-height: 44px;

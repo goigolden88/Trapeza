@@ -21,6 +21,7 @@ import {
   restoreCategory,
   sortCategories,
 } from '../modules/food/catalog.ts'
+import { FILL_PARAM, fillPartOf } from '../modules/food/fill.ts'
 import {
   dishDraft,
   dishFacts,
@@ -211,7 +212,8 @@ export function Dishes() {
           )}
 
           <NewDish data={data} save={save} />
-          <FillDishes data={data} />
+          {/* `?fill=` — прямо к «Заполнить с ИИ»: из «Что приготовить» и «Покупок» (Р-90). */}
+          <FillDishes data={data} start={fillPartOf(params.get(FILL_PARAM))} />
 
           {dishes.length === 0 ? (
             <section className="stub block">

@@ -4,7 +4,8 @@
  * Приложение ИИ не зовёт: текст носит человек. Правила ответа — те же, что
  * у «Импорта записей», их собирает `registry.ts`; здесь — кого спросить,
  * в каком порядке и что сказать о каждом блюде. Блюда в архиве и удалённые
- * не просятся; состав `[]` — «не готовится дома» — заполнен (Р-66).
+ * не просятся; состав `[]` — «не готовится дома» — заполнен (Р-66). Рецепт
+ * просится по составу и только у того, что готовят дома (Р-90).
  *
  * Чистые функции, без React и без базы.
  */
@@ -12,22 +13,40 @@
 import { plural } from '../../shared/core/dates.ts'
 import type { Category, Dish, Intake } from '../../app/model.ts'
 import { activeCategories, activeDishes } from './catalog.ts'
+import { COOK_MIN_PRODUCTS, hasRecipe } from './cook.ts'
 import { dishFacts } from './forms.ts'
+import { ingredientText } from './ingredients.ts'
 import { portionKcal } from './kcal.ts'
 import { FORMS } from './labels.ts'
+import { RECIPE_PARTS } from './recipe.ts'
 
 /** Что можно дописать одним заходом. */
-export type FillPart = 'kcal' | 'ingredients' | 'category'
+export type FillPart = 'kcal' | 'ingredients' | 'category' | 'recipe'
 
 /** Порядок — чипов, заголовка и запроса; `of` — «калорий — у 23 блюд». */
 export const FILL_PARTS: readonly { part: FillPart; label: string; of: string }[] = [
   { part: 'kcal', label: 'Калории', of: 'калорий' },
   { part: 'ingredients', label: 'Состав', of: 'состава' },
   { part: 'category', label: 'Категория', of: 'категории' },
+  { part: 'recipe', label: 'Рецепт', of: 'рецепта' },
 ]
 
 /** Сколько блюд в одном запросе: длинный ответ ИИ обрывает или делит на части. */
 export const FILL_LIMIT = 40
+
+/** То же, когда просят и рецепты: каждый — десятки строк ответа (Р-90). */
+export const FILL_RECIPE_LIMIT = 10
+
+/** Параметр адреса «Блюд»: блок открыт, и в нём выбрана эта часть (Р-90). */
+export const FILL_PARAM = 'fill'
+
+/** Сюда ведут «Что приготовить» и «Покупки»: блюдам не хватает состава. */
+export const FILL_INGREDIENTS_PATH = `/dishes?${FILL_PARAM}=${'ingredients' satisfies FillPart}`
+
+/** Часть из адреса; нет или чужая — null. */
+export function fillPartOf(param: string | null): FillPart | null {
+  return FILL_PARTS.find((each) => each.part === param)?.part ?? null
+}
 
 export type FillData = {
   categories: readonly Category[]
@@ -39,6 +58,8 @@ const LACKS: { readonly [P in FillPart]: (dish: Dish) => boolean } = {
   kcal: (dish) => portionKcal(dish) === null,
   ingredients: (dish) => dish.ingredients === undefined,
   category: (dish) => !dish.categoryId,
+  // Порог — тот же, по которому «Что приготовить» отличает блюдо от яблока (Р-81).
+  recipe: (dish) => !hasRecipe(dish) && (dish.ingredients?.length ?? 0) >= COOK_MIN_PRODUCTS,
 }
 
 /** Чего не хватает и у скольких блюд; хватает всем — строки нет. */
@@ -89,7 +110,8 @@ export function fillBatch(data: FillData, parts: readonly FillPart[]): { dishes:
   const found = activeDishes(data.dishes)
     .filter((dish) => parts.some((part) => LACKS[part](dish)))
     .sort((a, b) => eaten(b) - eaten(a))
-  return { dishes: found.slice(0, FILL_LIMIT), rest: Math.max(0, found.length - FILL_LIMIT) }
+  const limit = parts.includes('recipe') ? FILL_RECIPE_LIMIT : FILL_LIMIT
+  return { dishes: found.slice(0, limit), rest: Math.max(0, found.length - limit) }
 }
 
 /** Поля файла импорта, которых не хватает блюду, чтобы калории стали известны. */
@@ -103,7 +125,14 @@ function dishLine(dish: Dish, parts: readonly FillPart[], categories: readonly C
     .filter((part) => LACKS[part](dish))
     .map((part) => (part === 'kcal' ? kcalFields(dish) : `"${part}"`))
   const category = categories.find((each) => each.id === dish.categoryId && !each.deleted)
-  const known = [dishFacts(dish), category ? `категория «${category.name}»` : ''].filter(Boolean)
+  // Состав — только тому, у кого просят рецепт: по нему рецепт и пишется.
+  const products =
+    parts.includes('recipe') && LACKS.recipe(dish) ? (dish.ingredients ?? []).map(ingredientText).join('; ') : ''
+  const known = [
+    dishFacts(dish),
+    category ? `категория «${category.name}»` : '',
+    products ? `состав на одну порцию: ${products}` : '',
+  ].filter(Boolean)
   // Название — как в JSON: кавычки внутри него ответа не ломают.
   return `- ${JSON.stringify(dish.name)} — ${fields.join(', ')}${known.length > 0 ? `; известно: ${known.join(' · ')}` : ''}`
 }
@@ -127,6 +156,12 @@ export function fillRequest(
     ...(parts.includes('ingredients') ? ['состав оцени так, как сказано выше у поля "ingredients";'] : []),
     ...(parts.includes('category')
       ? [`"category" — только из моих категорий: ${own.join(', ')}. Новых не придумывай; ни одна не подходит — не пиши;`]
+      : []),
+    ...(parts.includes('recipe')
+      ? [
+          `рецепт — по составу, который назван у блюда, и на одну порцию: «${RECIPE_PARTS[0]} 1», продукты и ` +
+            'количество — те же, других, кроме воды, не добавляй. Вид — как сказано выше у поля "recipe";',
+        ]
       : []),
     'весь ответ — одним блоком JSON, не деля на части.',
   ]

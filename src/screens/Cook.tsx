@@ -20,6 +20,7 @@ import {
   type CookDish,
   type WeekDish,
 } from '../modules/food/cook.ts'
+import { FILL_INGREDIENTS_PATH } from '../modules/food/fill.ts'
 import { ingredientText, NOT_AT_HOME } from '../modules/food/ingredients.ts'
 import { FORMS, portions } from '../modules/food/labels.ts'
 import { normName } from '../modules/food/names.ts'
@@ -175,7 +176,7 @@ export function Cook({ food, today, header }: { food: Food; today: DateStr; head
               {cook.hidden > 0 && (
                 <p className="muted cook__hidden">
                   {hiddenText(cook.hidden)}.{' '}
-                  <Link className="cook__fill" to="/dishes">
+                  <Link className="cook__fill" to={FILL_INGREDIENTS_PATH}>
                     «Блюда» → «Заполнить с ИИ»
                   </Link>
                 </p>
