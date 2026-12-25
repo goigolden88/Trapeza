@@ -315,6 +315,26 @@ const SCREENS = [
     ],
   },
   { name: 'dishes-templates', route: '/dishes?v=templates', title: 'Блюда', ready: exists('.cat') },
+  {
+    // «Набранное не сохранено» (Р-91): название шаблона набрано, тап по вкладке — вопрос поверх экрана.
+    name: 'leave',
+    route: '/dishes?v=templates',
+    title: 'Блюда',
+    ready: exists('.cat'),
+    steps: [
+      [tap('.cat__name'), exists('[name="template-rename"]')],
+      [
+        () =>
+          run(`(() => {
+            const input = document.querySelector('[name="template-rename"]')
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Воскресный завтрак')
+            input.dispatchEvent(new Event('input', { bubbles: true }))
+          })()`),
+        `document.querySelector('[name="template-rename"]').value === 'Воскресный завтрак' && history.state?.leaveGuard !== undefined`,
+      ],
+      [tap('.tabs a', 'Неделя'), exists('dialog.leave[open]')],
+    ],
+  },
   { name: 'dishes-categories', route: '/dishes?v=categories', title: 'Блюда', ready: exists('.cat') },
   // «Кафе» (Р-84): список с «Другим местом», запись с места со звёздами, поиск с «Завести» под найденным.
   { name: 'dishes-cafe', route: '/dishes?v=cafe', title: 'Блюда', ready: exists('.cafe .fold__btn') },
@@ -723,8 +743,8 @@ const MEASURE = `(() => {
     if (box.height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - box.height) })
   }
 
-  // Блок «Калории», норма и дни калорий на «Неделе», «Заполнить с ИИ», «Как обычно?», карточка после перерыва, «Кафе», «Покупки» на выбранное и «Что приготовить»: кнопки, поля и ссылки — под палец.
-  for (const el of root.querySelectorAll('.cafe button, .cafe input, .cafe-here button, .cafe-here input, .kcal a, .kcal button, .kcal input, .norm--kcal button, .week-kcal a, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose, .shop__past button, .cook button, .cook input, .cook__fill, .shop__fill')) {
+  // Блок «Калории», норма и дни калорий на «Неделе», «Заполнить с ИИ», «Как обычно?», карточка после перерыва, «Кафе», «Покупки» на выбранное, «Что приготовить» и вопрос «Набранное не сохранено»: кнопки, поля и ссылки — под палец.
+  for (const el of root.querySelectorAll('.leave button, .cafe button, .cafe input, .cafe-here button, .cafe-here input, .kcal a, .kcal button, .kcal input, .norm--kcal button, .week-kcal a, .import button, .import textarea, .usual__row button, .usual__all, .quiet a, .shop-views button, .shop-kinds button, .shop-picks button, .shop-picks a, .shop__choose, .shop__past button, .cook button, .cook input, .cook__fill, .shop__fill')) {
     const { height } = el.getBoundingClientRect()
     if (visible(el) && height < 44) found.push({ what: 'ниже 44 px', element: named(el), by: Math.ceil(44 - height) })
   }
@@ -902,6 +922,9 @@ try {
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
   await send('Page.addScriptToEvaluateOnNewDocument', {
     source: `{
+      // Экран бывает снят с начатой формой: дальше — без вопроса браузера о несохранённом. Раньше приложения:
+      // слушатели окна идут по порядку.
+      addEventListener('beforeunload', (event) => event.stopImmediatePropagation())
       const now = ${Date.parse(NOW)}
       globalThis.Date = class extends Date {
         constructor(...args) {
