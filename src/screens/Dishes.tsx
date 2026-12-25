@@ -23,9 +23,11 @@ import {
 } from '../modules/food/catalog.ts'
 import { FILL_PARAM, fillPartOf } from '../modules/food/fill.ts'
 import {
+  dishAsWritten,
   dishDraft,
   dishFacts,
   dishInput,
+  draftOf,
   emptyIngredient,
   ingredientsSummary,
   nameProblemText,
@@ -61,6 +63,8 @@ import {
 } from '../modules/food/templates.ts'
 import { useFood, writeDishEdit, writePlan, type Food } from '../modules/food/useFood.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { askToLeave, differs } from '../shared/ui/leave.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { Cafe } from './Cafe.tsx'
 import { FillDishes } from './FillDishes.tsx'
 import { useForms, type Forms } from './useForms.ts'
@@ -78,6 +82,14 @@ function hasArrived(cards: Forms<Card>, dishes: readonly Dish[]): boolean {
     const card = cards.get(dish.id)
     return card !== undefined && card.place !== placeOfDish(dish)
   })
+}
+
+/** Набрано ли в открытой карточке блюда то, чего в базе ещё нет (Р-91). */
+function isTyped(cards: Forms<Card>, dish: Dish): boolean {
+  const card = cards.get(dish.id)
+  if (card === undefined) return false
+  const saved = dishInput(dish)
+  return differs(dishAsWritten(saved), dishAsWritten(withDraft(saved, card.draft)))
 }
 
 /** Сохранение с ошибкой на экране. true — прошло. */
@@ -161,6 +173,10 @@ export function Dishes() {
   const dishes = activeDishes(data.dishes)
   const known = new Set(sortCategories(data.categories).map((each) => each.id))
   const loose = dishes.filter((dish) => !dish.categoryId || !known.has(dish.categoryId))
+
+  // О карточках говорит экран, а не форма (Р-91): набранное живёт в `cards`, а карточку прячут свёрнутая
+  // категория и поиск. На других вкладках карточки не видно — и вопроса о ней там нет.
+  useUnsaved(view === 'dishes' && dishes.some((dish) => isTyped(cards, dish)))
 
   // Новая запись в истории: «Назад» возвращает на прежнюю вкладку.
   const show = (next: View) => setParams(next === 'dishes' ? {} : { v: next })
@@ -315,6 +331,8 @@ function CategorySelect({
 function NewDish({ data, save }: { data: Data; save: Save }) {
   const [input, setInput] = useState<DishInput>(dishInput())
   const [problem, setProblem] = useState('')
+  // Категория не в счёт: после «Добавить» она остаётся выбранной — для следующего блюда.
+  useUnsaved(differs(dishAsWritten(dishInput()), dishAsWritten({ ...input, categoryId: '' })))
 
   async function submit() {
     const read = readDish(input, data.dishes, data.categories)
@@ -577,6 +595,14 @@ function RecipeField({
 function DishList({ dishes, data, cards, save }: { dishes: Dish[]; data: Data; cards: Forms<Card>; save: Save }) {
   const ids = dishes.map((dish) => dish.id)
   const ratings = dishRatings(data.intake, data.dishes)
+
+  /** Другое блюдо закрывает открытое в этом же списке: набрано в нём — сначала спросить (Р-91). */
+  function open(dish: Dish) {
+    const show = () => cards.open(dish.id, { draft: {}, place: placeOfDish(dish) }, ids)
+    if (dishes.some((each) => isTyped(cards, each))) askToLeave(show)
+    else show()
+  }
+
   return (
     <ul className="plain">
       {dishes.map((dish) => (
@@ -587,7 +613,7 @@ function DishList({ dishes, data, cards, save }: { dishes: Dish[]; data: Data; c
           rating={ratings.get(dish.id)}
           cards={cards}
           save={save}
-          onOpen={() => cards.open(dish.id, { draft: {}, place: placeOfDish(dish) }, ids)}
+          onOpen={() => open(dish)}
         />
       ))}
     </ul>
@@ -615,6 +641,12 @@ function DishRow({
   const { id } = dish
   const place = placeOfDish(dish)
   const close = () => cards.close(id)
+  // Тап по названию — не «Отмена»: задеть заголовок легко (Р-91).
+  const tapName = () => {
+    if (!card) onOpen()
+    else if (isTyped(cards, dish)) askToLeave(close)
+    else close()
+  }
 
   // Карточка на виду — категория снова сворачивается тапом, как обычно.
   const arrived = card !== undefined && card.place !== place
@@ -626,7 +658,7 @@ function DishRow({
   return (
     <li className="cat">
       <div className="cat__head">
-        <button type="button" className="plain-btn cat__name" aria-expanded={card !== undefined} onClick={card ? close : onOpen}>
+        <button type="button" className="plain-btn cat__name" aria-expanded={card !== undefined} onClick={tapName}>
           {dish.name}
           {facts ? <span className="muted"> · {facts}</span> : <span className="muted"> · ккал не известны</span>}
           {/* Рецепт виден по списку, а не только внутри формы (Р-39). */}
@@ -856,8 +888,11 @@ function TemplateRow({
   open: boolean
   onToggle: () => void
 }) {
-  const [name, setName] = useState(template.name)
+  // Только тронутое: строка живёт и закрытой, а название меняется и без неё — с другого телефона (Р-91).
+  const [typed, setTyped] = useState<string | null>(null)
+  const name = typed ?? template.name
   const [problem, setProblem] = useState('')
+  useUnsaved(differs(template.name, name))
 
   function move(step: -1 | 1) {
     void save(() => db.putMany('templates', moveTemplate(data.templates, template.id, step)))
@@ -870,7 +905,7 @@ function TemplateRow({
       return
     }
     setProblem('')
-    await save(() => db.put('templates', renameTemplate(template, name)))
+    if (await save(() => db.put('templates', renameTemplate(template, name)))) setTyped(null)
   }
 
   function remove() {
@@ -905,7 +940,7 @@ function TemplateRow({
           >
             <label className="field">
               <span>Название</span>
-              <input name="template-rename" value={name} onChange={(event) => setName(event.target.value)} />
+              <input name="template-rename" value={name} onChange={(event) => setTyped(event.target.value)} />
             </label>
             {problem && <p className="error">{problem}</p>}
             <div className="form__actions">
@@ -929,6 +964,7 @@ function Categories({ data, save }: { data: Data; save: Save }) {
   const [problem, setProblem] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const list = activeCategories(data.categories)
+  useUnsaved(differs({}, { name, group }))
 
   async function add() {
     const found = nameProblem(data.categories, name)
@@ -1008,9 +1044,14 @@ function CategoryRow({
   open: boolean
   onToggle: () => void
 }) {
-  const [name, setName] = useState(category.name)
-  const [group, setGroup] = useState(category.group ?? '')
+  // Только тронутое — как у шаблона: записанное чистится и меняется без этой строки (Р-91).
+  const saved = { name: category.name, group: category.group ?? '' }
+  const [draft, setDraft] = useState<Draft<typeof saved>>({})
+  const input = withDraft(saved, draft)
+  const { name, group } = input
+  const setInput = (next: typeof saved) => setDraft(draftOf(saved, next))
   const [problem, setProblem] = useState('')
+  useUnsaved(differs(saved, input))
   const own = dishesOf(data.dishes, category.id).length
 
   function move(step: -1 | 1) {
@@ -1027,7 +1068,7 @@ function CategoryRow({
     const next: Category = { ...category, name: cleanName(name) }
     if (cleanName(group)) next.group = cleanName(group)
     else delete next.group
-    await save(() => db.put('categories', next))
+    if (await save(() => db.put('categories', next))) setDraft({})
   }
 
   return (
@@ -1059,11 +1100,11 @@ function CategoryRow({
           >
             <label className="field">
               <span>Название</span>
-              <input name="category-rename" value={name} onChange={(event) => setName(event.target.value)} />
+              <input name="category-rename" value={name} onChange={(event) => setInput({ ...input, name: event.target.value })} />
             </label>
             <label className="field">
               <span>Группа</span>
-              <input name="category-regroup" value={group} onChange={(event) => setGroup(event.target.value)} />
+              <input name="category-regroup" value={group} onChange={(event) => setInput({ ...input, group: event.target.value })} />
             </label>
             {problem && <p className="error">{problem}</p>}
             <div className="form__actions">

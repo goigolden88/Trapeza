@@ -53,7 +53,9 @@ import { dayHref, loggedText, viewedWeek, weekKcalText, weekSummary, type WeekSu
 import { weekdayDishes, weekdayLineText, weekdayWindowText, type Weekdays } from '../modules/food/weekdays.ts'
 import { BarChart, MiniBars } from '../shared/ui/BarChart.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { askToLeave, differs } from '../shared/ui/leave.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { KcalNormRow } from './KcalNorm.tsx'
 import { Month, ViewToggle } from './Month.tsx'
 
@@ -235,6 +237,12 @@ function NormsBlock({
   const names = new Map(data.categories.map((category) => [category.id, category.name]))
   const count = norms.length + (kcal === null ? 0 : 1)
 
+  /** Форма на блок одна: другая норма закрывает открытую — сначала спросить (Р-91). */
+  function edit(id: string) {
+    if (editing === null) setEditing(id)
+    else askToLeave(() => setEditing(id))
+  }
+
   return (
     <Fold id="week:norms" title="Нормы" summary={`${count} ${plural(count, FORMS.norm)}`}>
       {norms.length === 0 && editing !== 'new' && (
@@ -261,7 +269,7 @@ function NormsBlock({
               first={at === 0}
               last={at === norms.length - 1}
               onMove={(step) => void save(() => db.putMany('norms', moveNorm(data.norms, norm.id, step)))}
-              onEdit={() => setEditing(norm.id)}
+              onEdit={() => edit(norm.id)}
             />
           ),
         )}
@@ -269,7 +277,7 @@ function NormsBlock({
       {editing === 'new' ? (
         <NormEditor data={data} today={today} save={save} onDone={() => setEditing(null)} />
       ) : (
-        <button type="button" className="btn" onClick={() => setEditing('new')}>
+        <button type="button" className="btn" onClick={() => edit('new')}>
           Новая норма
         </button>
       )}
@@ -333,7 +341,12 @@ function NormRow({
   )
 }
 
-/** Форма нормы (Р-24, Р-25): название, категории по группам, правила, день начала. */
+/** Категории — по порядку: снятая и возвращённая галочка встаёт в конец списка, а норма та же. */
+function sorted(input: NormInput): NormInput {
+  return { ...input, categoryIds: [...input.categoryIds].sort() }
+}
+
+/** Форма нормы (Р-24, Р-25):название, категории по группам, правила, день начала. */
 function NormEditor({
   norm,
   data,
@@ -347,7 +360,10 @@ function NormEditor({
   save: Save
   onDone: () => void
 }) {
-  const [input, setInput] = useState<NormInput>(() => normInput(norm))
+  // С тем, с чем открылась: после записи форма закрывается (Р-91).
+  const [start] = useState<NormInput>(() => normInput(norm))
+  const [input, setInput] = useState(start)
+  useUnsaved(differs(sorted(start), sorted(input)))
   const [problem, setProblem] = useState('')
   // Двойной тап по «Сохранить» не заводит вторую такую же норму (Я-49 «FamilyCore»).
   const { busy, once } = useOnce()

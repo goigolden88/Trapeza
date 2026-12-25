@@ -21,8 +21,10 @@ import {
 } from '../modules/food/kcalNorm.ts'
 import { useSharedSettings, type Food } from '../modules/food/useFood.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { differs } from '../shared/ui/leave.ts'
 import { useOnce } from '../shared/ui/once.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 
 type Records = Food['data']['meals']
 
@@ -97,6 +99,7 @@ export function KcalBlock({
 function KcalGap({ dish, field }: { dish: Dish; field: KcalField }) {
   const [text, setText] = useState('')
   const [problem, setProblem] = useState('')
+  useUnsaved(differs('', text))
   const { busy, once } = useOnce()
   const label = KCAL_FIELD_NAMES[field]
 
@@ -226,7 +229,10 @@ function KcalNormForm({
   onDone: (rules: KcalRules) => void
   onCancel: () => void
 }) {
-  const [input, setInput] = useState<KcalInput>(() => kcalInput(current))
+  // С тем, с чем открылась: после записи форма закрывается (Р-91).
+  const [start] = useState<KcalInput>(() => kcalInput(current))
+  const [input, setInput] = useState(start)
+  useUnsaved(differs(start, input))
   const [problem, setProblem] = useState('')
   const { busy, once } = useOnce()
 
