@@ -1815,6 +1815,392 @@ async function editScenario() {
   await sleep(1000)
 }
 
+/** Открыт ли вопрос «Набранное не сохранено» (Я-64 «FamilyCore»). */
+const leaveAsked = () => run(`document.querySelector('dialog.leave[open]') !== null`)
+
+/** Ответ на вопрос; дольше остальных пауз: треть секунды после «Уйти» формы ещё не в счёт. */
+async function answerLeave(label) {
+  await act(`[...document.querySelectorAll('dialog.leave[open] button')].find((el) => el.textContent.trim() === ${JSON.stringify(label)})?.click()`)
+  await sleep(1200)
+}
+
+/** «Назад» браузера — и спросило ли приложение. */
+async function backAsked() {
+  await run('history.back()')
+  await sleep(700)
+  return leaveAsked()
+}
+
+const STAY = 'Остаться'
+const LEAVE = 'Уйти без сохранения'
+
+/**
+ * Набранное не пропадает молча (Р-91) — сторож двенадцати форм: новая форма
+ * без `useUnsaved` теряет, как раньше, и её место — в списке `forms`. На своих
+ * блюдах и 15 марта, где других записей нет; сегодняшнее за собой убирает.
+ */
+async function leaveScenario() {
+  const dish = 'Рагу прогона'
+  const other = 'Кисель прогона'
+  const category = 'Уход прогона'
+  const template = 'Обед ухода'
+  const norm = 'Проба прогона'
+  const DAY = '/?day=2026-03-15'
+  const NORMS = '/week?w=2026-02-18'
+  const AWAY = '/feed'
+
+  const named = (name) => `document.querySelector('[name="${name}"]')`
+  const inRow = (name, field) => `${rowOf(name)}?.querySelector('[name="${field}"]')`
+  const gap = `[...document.querySelectorAll('.kcal__gap')].find((el) => el.querySelector('.kcal__dish').textContent.trim() === ${JSON.stringify(dish)})`
+  const type = async (field, text) => {
+    await act(`set(${field}, ${JSON.stringify(text)})`)
+    await sleep(200)
+  }
+  const valueOf = (field) => run(`${field}?.value ?? null`)
+  const press = async (label, wait = 800) => {
+    await act(`byText('button', ${JSON.stringify(label)})?.click()`)
+    await sleep(wait)
+  }
+  const pressIn = async (name, label) => {
+    await act(`[...(${rowOf(name)}?.querySelectorAll('button') ?? [])].find((el) => el.textContent.trim() === ${JSON.stringify(label)})?.click()`)
+    await sleep(800)
+  }
+  const tapName = async (name) => {
+    await act(`${rowOf(name)}?.querySelector('.cat__name').click()`)
+    await sleep(500)
+  }
+  const tapNorm = async (name) => {
+    await act(`document.querySelector('[aria-label=${JSON.stringify(`Поправить норму: ${name}`)}]')?.click()`)
+    await sleep(400)
+  }
+  const parse = async (fields) => {
+    await type(named('fill-answer'), JSON.stringify({ format: 'trapeza-import', version: 1, dishes: [{ name: dish, ...fields }] }))
+    await press('Разобрать', 700)
+  }
+  const reach = async (at) => {
+    await go(AWAY)
+    await go(at)
+  }
+  const hash = () => run('location.hash')
+
+  await go(DAY)
+  await openMeal('Обед')
+  for (const name of ['Щи', 'Компот']) {
+    await tapChip(name)
+    await sleep(800)
+  }
+
+  // ─ Каждая форма: открыть, набрать, «Назад» — вопрос; «Остаться» — на месте; записать, «Назад» — ушли молча.
+  const answer = JSON.stringify({ format: 'trapeza-import', version: 1, dishes: [{ name: dish, kcal100: 90, category }] })
+  const forms = [
+    { what: 'новое блюдо', at: '/dishes', open: () => unfold('Новое блюдо'), field: named('dish-name'), text: dish, save: () => press('Добавить') },
+    {
+      what: 'карточка блюда',
+      at: '/dishes',
+      open: async () => {
+        await unfold('Без категории')
+        await tapName(dish)
+      },
+      field: inRow(dish, 'dish-portionGrams'),
+      text: '250',
+      save: () => pressIn(dish, 'Сохранить'),
+    },
+    { what: 'новая категория', at: '/dishes?v=categories', open: () => settle(), field: named('category-name'), text: category, save: () => press('Добавить категорию') },
+    {
+      // Двойной пробел запись убирает: с набранным она уже не совпадёт буква в букву.
+      what: 'категория',
+      at: '/dishes?v=categories',
+      open: () => tapName(category),
+      field: inRow(category, 'category-regroup'),
+      text: 'Группа  прогона',
+      save: () => pressIn(category, 'Сохранить'),
+    },
+    {
+      // Записали и открыли снова: в поле прежнее имя, но набранным оно уже не считается.
+      what: '«Сохранить как шаблон», и открытый снова после записи',
+      at: DAY,
+      open: () => clickInMeal('Обед', 'Сохранить как шаблон').then(() => sleep(400)),
+      field: named('template-name'),
+      text: template,
+      save: async () => {
+        await press('Сохранить')
+        await clickInMeal('Обед', 'Сохранить как шаблон')
+        await sleep(400)
+      },
+    },
+    {
+      what: 'название шаблона',
+      at: '/dishes?v=templates',
+      open: () => tapName(template),
+      field: named('template-rename'),
+      text: `${template} новый`,
+      save: () => press('Сохранить'),
+    },
+    { what: 'правка записи', at: DAY, open: () => editRecord('Щи'), field: named('intake-note'), text: 'без соли', save: () => press('Сохранить') },
+    {
+      what: '«Не было» с причиной',
+      at: DAY,
+      open: () => clickInMeal('Ужин', 'Не было').then(() => sleep(400)),
+      field: named('skip-reason'),
+      text: 'не успел',
+      save: () => press('Готово'),
+    },
+    {
+      what: 'норма недели',
+      at: NORMS,
+      open: async () => {
+        await unfold('Нормы')
+        await press('Новая норма', 400)
+      },
+      field: named('norm-name'),
+      text: norm,
+      save: async () => {
+        for (const at of [0, 1]) {
+          await act(`document.querySelectorAll('[name="norm-category"]')[${at}].click()`)
+          await sleep(200)
+        }
+        await type(named('norm-max'), '3')
+        await press('Сохранить', 900)
+      },
+    },
+    {
+      what: 'норма калорий',
+      at: '/settings',
+      open: async () => {
+        await unfold('Норма калорий')
+        await press('Поставить норму калорий', 400)
+      },
+      field: named('kcal-min'),
+      text: '9000',
+      save: () => press('Сохранить'),
+    },
+    {
+      what: 'калорийность в блоке «Калории»',
+      at: '/',
+      open: async () => {
+        const meal = await run(`[...document.querySelectorAll('.meal')].find((el) => el.querySelector('.meal__pick'))?.querySelector('.fold__btn').textContent.trim() ?? ''`)
+        await openMeal(meal || 'Обед')
+        await tapChip(dish)
+        await sleep(800)
+      },
+      field: `${gap}?.querySelector('input')`,
+      text: '120',
+      save: async () => {
+        await act(`${gap}?.querySelector('button').click()`)
+        await sleep(900)
+      },
+    },
+    {
+      // Разобран, но не загружен: сводка с делом внутри — терять есть что.
+      what: '«Заполнить с ИИ» — ответ разобран',
+      at: '/dishes',
+      open: () => unfold('Заполнить с ИИ'),
+      field: named('fill-answer'),
+      text: answer,
+      typed: () => press('Разобрать', 700),
+      save: async () => {
+        await act(`startsWith('button', 'Загрузить')?.click()`)
+        await sleep(1000)
+      },
+    },
+  ]
+  for (const { what, at, open: openForm, field, text, typed, save } of forms) {
+    await reach(at)
+    await openForm()
+    await type(field, text)
+    await typed?.()
+    const asked = await backAsked()
+    await answerLeave(STAY)
+    const stayed = { hash: await hash(), value: await valueOf(field), asked: await leaveAsked() }
+    await save()
+    const again = await backAsked()
+    const left = await hash()
+    if (again) await answerLeave(LEAVE)
+    check(
+      `${what}: набрано — «Назад» спрашивает, «Остаться» — набранное на месте; записано — уходит без вопроса — Р-91`,
+      asked && stayed.hash === `#${at}` && stayed.value === text && !stayed.asked && !again && left === `#${AWAY}`,
+      `спросило ${asked}; ${JSON.stringify(stayed)}; после записи спросило ${again}, экран ${left}`,
+    )
+  }
+
+  // ─ Терять нечего — вопроса нет.
+  await reach('/dishes')
+  await unfold(category)
+  await tapName(dish)
+  await act(`[...(${rowOf(dish)}?.querySelectorAll('.fold__btn[aria-expanded="false"]') ?? [])].find((el) => el.textContent.trim().startsWith('Состав'))?.click()`)
+  await sleep(400)
+  await pressIn(dish, '+ продукт')
+  const emptyRow = await run(`${rowOf(dish)}?.querySelectorAll('.ingredient-row').length`)
+  const rowAsked = await backAsked()
+
+  await reach('/dishes')
+  await parse({ kcal100: 500 })
+  const nothing = await run(`document.querySelector('.import__plan')?.innerText ?? ''`)
+  const spentAsked = await backAsked()
+
+  await reach(NORMS)
+  await tapNorm(norm)
+  const checked = () => run(`[...document.querySelectorAll('[name="norm-category"]:checked')].length`)
+  const boxes = await checked()
+  for (let time = 0; time < 2; time++) {
+    await act(`document.querySelectorAll('[name="norm-category"]')[0].click()`)
+    await sleep(300)
+  }
+  const boxesAfter = await checked()
+  const boxAsked = await backAsked()
+  check(
+    'вопроса нет: пустая строка состава, пустая сводка ответа ИИ, снятая и возвращённая галочка нормы — Р-91',
+    emptyRow === 1 && rowAsked === false && has(nothing, 'Добавлять нечего') && spentAsked === false && boxes === 2 && boxesAfter === 2 && boxAsked === false,
+    `строк состава ${emptyRow}, вопрос ${rowAsked}; «${line(nothing, 'нечего')}», вопрос ${spentAsked}; галочек ${boxes} → ${boxesAfter}, вопрос ${boxAsked}`,
+  )
+
+  // ─ Блюдо: соседняя строка, своё название, свёрнутая категория, другая вкладка.
+  await reach('/dishes')
+  await act(`set(document.querySelector('.search'), 'прогона')`)
+  await sleep(500)
+  await tapName(dish)
+  await tapName(other)
+  const cleanSwitch = !(await leaveAsked()) && (await run(`${inRow(other, 'dish-name')} != null && ${inRow(dish, 'dish-name')} == null`))
+  await type(inRow(other, 'dish-portionGrams'), '777')
+  await tapName(dish)
+  const rowSwitch = await leaveAsked()
+  await answerLeave(STAY)
+  const rowKept = await valueOf(inRow(other, 'dish-portionGrams'))
+  await tapName(other)
+  const ownName = await leaveAsked()
+  await answerLeave(STAY)
+  await tapName(dish)
+  await answerLeave(LEAVE)
+  const switched = await run(`${inRow(dish, 'dish-name')} != null && ${inRow(other, 'dish-name')} == null`)
+  check(
+    'другое блюдо списка и тап по названию открытого: набрано — спрашивает, «Остаться» — на месте, «Уйти» — открыто другое; не набрано — без вопроса — Р-91',
+    cleanSwitch && rowSwitch && rowKept === '777' && ownName && switched,
+    `чистая ${cleanSwitch}; соседняя ${rowSwitch}, «${rowKept}»; своё название ${ownName}; после «Уйти» открыто другое ${switched}`,
+  )
+
+  await type(inRow(dish, 'dish-portionGrams'), '888')
+  await act(`set(document.querySelector('.search'), '')`)
+  await sleep(500)
+  await unfold(category)
+  await act(`[...document.querySelectorAll('.fold__btn')].find((el) => el.textContent.trim() === ${JSON.stringify(category)})?.click()`)
+  await sleep(400)
+  const hidden = !(await leaveAsked()) && (await run(`${rowOf(dish)} === undefined`))
+  const hiddenAsked = await backAsked()
+  const dialogFit = await atWidths([320, 360], fitOf('dialog.leave[open] h2, dialog.leave[open] p, dialog.leave[open] button'))
+  await answerLeave(STAY)
+  await unfold(category)
+  const hiddenKept = await valueOf(inRow(dish, 'dish-portionGrams'))
+  check(
+    'набрано в карточке, категория свёрнута: сворачивается без вопроса, «Назад» спрашивает, набранное на месте — Р-91',
+    hidden && hiddenAsked && hiddenKept === '888',
+    `спрятано ${hidden}; спросило ${hiddenAsked}; «${hiddenKept}»`,
+  )
+  check(
+    'вопрос на 320 и 360: надписи целиком, кнопки от 44, вбок не листается — Р-91',
+    dialogFit.every(({ seen }) => seen?.count === 4 && fits(seen)),
+    JSON.stringify(dialogFit),
+  )
+  await act(`[...document.querySelectorAll('.dish-views .chip')].find((el) => el.textContent.trim() === 'Шаблоны')?.click()`)
+  await sleep(500)
+  const tabAsked = await leaveAsked()
+  await answerLeave(LEAVE)
+  const tabHash = await hash()
+  await go(AWAY)
+  const tabAgain = await leaveAsked()
+  check(
+    'вкладка «Шаблоны» с набранным в карточке: «Уйти» увёл, с «Шаблонов» второго вопроса нет — Р-91',
+    tabAsked && tabHash === '#/dishes?v=templates' && !tabAgain && (await hash()) === `#${AWAY}`,
+    `спросило ${tabAsked}; ${tabHash}; второй раз ${tabAgain}`,
+  )
+
+  // ─ Запись: соседняя строка приёма и «‹» дня.
+  await reach(DAY)
+  await editRecord('Щи')
+  await type(named('intake-note'), 'с перцем')
+  await editRecord('Компот')
+  const recordAsked = await leaveAsked()
+  await answerLeave(STAY)
+  await act(`document.querySelector('[aria-label="Предыдущий день"]')?.click()`)
+  await sleep(500)
+  const dayAsked = await leaveAsked()
+  await answerLeave(STAY)
+  const noteKept = await valueOf(named('intake-note'))
+  const dayStayed = await hash()
+  await act(`document.querySelector('[aria-label="Предыдущий день"]')?.click()`)
+  await sleep(500)
+  await answerLeave(LEAVE)
+  const dayLeft = await hash()
+  check(
+    'правка записи: другая запись приёма и «‹» дня спрашивают, «Остаться» — заметка на месте, «Уйти» — вчерашний день — Р-91',
+    recordAsked && dayAsked && noteKept === 'с перцем' && dayStayed === `#${DAY}` && dayLeft === '#/?day=2026-03-14',
+    `запись ${recordAsked}; день ${dayAsked}; «${noteKept}»; ${dayStayed} → ${dayLeft}`,
+  )
+
+  // ─ Норма: другая норма, «Новая норма» и ссылка-день — она идёт мимо маршрутов.
+  await reach(NORMS)
+  await tapNorm(norm)
+  await type(named('norm-max'), '2')
+  await tapNorm('Сладкое')
+  const normAsked = await leaveAsked()
+  await answerLeave(STAY)
+  await press('Новая норма', 400)
+  const newAsked = await leaveAsked()
+  await answerLeave(STAY)
+  await act(`document.querySelector('.chart a.chart__col')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))`)
+  await sleep(700)
+  const linkAsked = await leaveAsked()
+  await answerLeave(STAY)
+  const normKept = { max: await valueOf(named('norm-max')), hash: await hash() }
+  await tapNorm('Сладкое')
+  await answerLeave(LEAVE)
+  const normName = await valueOf(named('norm-name'))
+  check(
+    '«Неделя»: другая норма, «Новая норма» и ссылка-день спрашивают, набранное на месте; «Уйти» — открыта другая — Р-91',
+    normAsked && newAsked && linkAsked && normKept.max === '2' && normKept.hash === `#${NORMS}` && normName === 'Сладкое',
+    `норма ${normAsked}; новая ${newAsked}; день ${linkAsked}; ${JSON.stringify(normKept)}; открыта «${normName}»`,
+  )
+
+  // ─ «Как обычно?»: «Не было» у другого приёма закрывает начатую причину. Вчерашние обед и ужин
+  // прежние сценарии записали и отметили — здесь они снова ждут ответа, при любом часе прогона.
+  await act(`window.confirm = () => true`)
+  await go(`/?day=${await daysAgo(1)}`)
+  for (const meal of ['Обед', 'Ужин']) {
+    for (const label of ['Очистить', 'Снять «Не было»']) {
+      await clickInMeal(meal, label)
+      await sleep(800)
+    }
+  }
+  await reach('/')
+  await unfold('Как обычно?')
+  const askSkip = async () => {
+    await act(`[...document.querySelectorAll('.usual__row button')].find((el) => el.textContent.trim() === 'Не было')?.click()`)
+    await sleep(400)
+  }
+  const usual = await run(`document.querySelectorAll('.usual__row').length`)
+  await askSkip()
+  await type(named('skip-reason'), 'гости')
+  await askSkip()
+  const usualAsked = await leaveAsked()
+  await answerLeave(STAY)
+  const reasonKept = await valueOf(named('skip-reason'))
+  await press('Отмена', 400)
+  check(
+    '«Как обычно?»: «Не было» у другого приёма при начатой причине спрашивает — Р-91',
+    usual >= 2 && usualAsked && reasonKept === 'гости',
+    `строк ${usual}; спросило ${usualAsked}; «${reasonKept}»`,
+  )
+
+  // За собой: сегодняшняя запись, норма калорий, день 15 марта.
+  await act(`window.confirm = () => true`)
+  await editRecord(dish)
+  await press('Удалить')
+  await press('Поменять норму калорий', 400)
+  await press('Снять норму')
+  await go(DAY)
+  await clickInMeal('Обед', 'Очистить')
+  await sleep(1200)
+}
+
 /**
  * Калорийность быстро (Р-79): норма на сегодня и два блюда без калорий —
  * «Воде» число вписано в блоке «Калории», «Чаю» — ответом ИИ на «Блюдах».
@@ -5116,6 +5502,8 @@ const PARTS = {
   repeat: [seedWeeks, repeatScenario, skipScenario],
   // Правке нужна категория, которую завело удаление.
   dishes: [seedHabits, removeScenario, editScenario],
+  // Самый долгий, один на часть: все формы, «Назад» и вкладки.
+  leave: [seedHabits, leaveScenario],
   place: [seedHabits, clearScenario, placeScenario],
   calories: [seedHabits, kcalScenario, fillScenario, aroundScenario],
   demo: [seedHabits, neighbourCalls, demoScenario],

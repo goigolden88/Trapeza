@@ -13,11 +13,13 @@ import { FORMS } from '../modules/food/labels.ts'
 import type { Food } from '../modules/food/useFood.ts'
 import { fillPrompt, planFill } from '../registry.ts'
 import { plural, today } from '../shared/core/dates.ts'
-import { countsText } from '../shared/core/importing.ts'
+import { countsText, planTotal } from '../shared/core/importing.ts'
 import { ImportRecords, ImportSummary } from '../shared/screens/ImportRecords.tsx'
 import { copyText } from '../shared/ui/deliver.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { differs } from '../shared/ui/leave.ts'
 import { useFold } from '../shared/ui/useFold.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 
 const FOLD_ID = 'dishes:fill'
 
@@ -47,6 +49,8 @@ export function FillDishes({ data, start }: { data: Food['data']; start: FillPar
   }, [arriving, known, folded])
   const [copied, setCopied] = useState('')
   const [text, setText] = useState('')
+  /** Текст, терять в котором нечего: сводка оказалась пустой или от неё отказались (Р-91). */
+  const [spent, setSpent] = useState('')
   // Номер разбора — ключ сводки: тот же текст разбирается заново по свежей базе.
   const [source, setSource] = useState<{ text: string; round: number } | null>(null)
   const [note, setNote] = useState('')
@@ -65,6 +69,8 @@ export function FillDishes({ data, start }: { data: Food['data']; start: FillPar
   )
 
   const gaps = fillGaps(data)
+  // Блока нет — и поля не видно: спрашивать не о чем.
+  useUnsaved(gaps.length > 0 && differs('', text) && differs(spent, text))
   // Блок ушёл с последним дописанным блюдом, а что вышло — сказать надо.
   if (gaps.length === 0) return note ? <p className="muted">{note}</p> : null
 
@@ -144,6 +150,7 @@ export function FillDishes({ data, start }: { data: Food['data']; start: FillPar
                 disabled={!text.trim()}
                 onClick={() => {
                   setNote('')
+                  setSpent('')
                   setSource((was) => ({ text, round: (was?.round ?? 0) + 1 }))
                 }}
               >
@@ -161,7 +168,12 @@ export function FillDishes({ data, start }: { data: Food['data']; start: FillPar
                   setText('')
                   setCopied('')
                 }}
-                onCancel={() => setSource(null)}
+                // Сводка пересобирается и сама, когда меняются блюда: стала непустой — терять снова есть что.
+                onPlan={(plan) => setSpent(planTotal(plan) === 0 && plan.issues.length === 0 ? source.text : '')}
+                onCancel={() => {
+                  setSpent(source.text)
+                  setSource(null)
+                }}
               />
             )}
           </>
