@@ -5481,6 +5481,9 @@ const seedFood = () => seed(food)
 const seedSynced = () => seed(food, synced)
 const seedWeeks = () => seed(food, synced, weeks)
 const seedHabits = () => seed(food, synced, weeks, habits)
+/** После `editScenario`: кисель без категории — второе блюдо для «Уйти» с карточки. */
+const kissel = () => ({ dishes: [{ id: 'dish:кисель прогона', name: 'Кисель прогона', portionGrams: 200, kcal100: 40, ingredients: [] }] })
+const seedForms = () => seed(food, synced, weeks, habits, kissel)
 
 // ─── Прогон ────────────────────────────────────────────────────────────────
 
@@ -5503,7 +5506,7 @@ const PARTS = {
   // Правке нужна категория, которую завело удаление.
   dishes: [seedHabits, removeScenario, editScenario],
   // Самый долгий, один на часть: все формы, «Назад» и вкладки.
-  leave: [seedHabits, leaveScenario],
+  leave: [seedForms, leaveScenario],
   place: [seedHabits, clearScenario, placeScenario],
   calories: [seedHabits, kcalScenario, fillScenario, aroundScenario],
   demo: [seedHabits, neighbourCalls, demoScenario],
