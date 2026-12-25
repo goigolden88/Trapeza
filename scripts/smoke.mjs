@@ -5113,6 +5113,302 @@ async function weekScenario() {
   )
 }
 
+// ─── Два окна (Р-93) ───────────────────────────────────────────────────────
+
+/**
+ * Второе окно — вкладка того же браузера: база одна, запись в ней доходит до
+ * первого так же, как у человека. `inIt` ведёт шаги в нём и возвращает к
+ * первому; номера команд общие, поэтому ответы двух вкладок не путаются.
+ */
+async function secondWindow(hash, until, what) {
+  const port = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]
+  const tab = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' }).then((r) => r.json())
+  const first = socket
+  await connect(tab.webSocketDebuggerUrl)
+  const second = socket
+
+  const turnTo = async (window) => {
+    socket = window
+    // Спрятанной вкладке браузер придерживает таймеры — вперёд выходит та, с которой работают.
+    await send('Page.bringToFront')
+  }
+  const inIt = async (steps) => {
+    await turnTo(second)
+    try {
+      return await steps()
+    } finally {
+      await turnTo(first)
+    }
+  }
+  await inIt(async () => {
+    await listen()
+    await open(`${APP}#${hash}`, until, what)
+  })
+  return {
+    inIt,
+    close: async () => {
+      second.close()
+      await fetch(`http://127.0.0.1:${port}/json/close/${tab.id}`)
+    },
+  }
+}
+
+const fieldNamed = (name) => `document.querySelector('[name="${name}"]')`
+const valueIn = (name) => run(`${fieldNamed(name)}?.value ?? null`)
+
+async function typeIn(name, text) {
+  await act(`set(${fieldNamed(name)}, ${JSON.stringify(text)})`)
+  await sleep(200)
+}
+
+async function pressButton(label) {
+  await act(`byText('button', ${JSON.stringify(label)})?.click()`)
+  await sleep(800)
+}
+
+/** Все записи хранилища, удалённые тоже, — как лежат в базе. */
+const baseRows = (store) =>
+  run(`new Promise((done, fail) => {
+    const opening = indexedDB.open('trapeza')
+    opening.onerror = () => fail(opening.error)
+    opening.onsuccess = () => {
+      const all = opening.result.transaction(${JSON.stringify(store)}).objectStore(${JSON.stringify(store)}).getAll()
+      all.onsuccess = () => { opening.result.close(); done(all.result) }
+    }
+  })`)
+
+/**
+ * Норма недели в двух окнах (Р-93): разные поля целы оба, одно — остаётся своё
+ * и об этом сказано, удалённая в другом окне сама не возвращается. Последним
+ * в части: норму «Сладкое» от `weekScenario` переименовывает и удаляет.
+ */
+async function normWindowsScenario() {
+  const WEEK = '/week?w=2026-02-18'
+  const renamed = 'Сладкое в двух окнах'
+  const rowOfNorm = (name) => `document.querySelector('[aria-label=${JSON.stringify(`Поправить норму: ${name}`)}]')`
+  const openNorm = async (name) => {
+    await unfold('Нормы')
+    await waitFor(`${rowOfNorm(name)} !== null`, `норма «${name}» на «Неделе»`)
+    await act(`${rowOfNorm(name)}.click()`)
+    await waitFor(`${fieldNamed('norm-name')} !== null`, 'форма нормы')
+  }
+  const formOpen = () => run(`${fieldNamed('norm-name')} !== null`)
+  const said = () => run(`document.querySelector('.form [role="alert"] p')?.textContent.trim() ?? ''`)
+  const guarded = () => run(`history.state?.leaveGuard !== undefined`)
+  const noteFit = () => atWidths([320, 360], fitOf('.form [role="alert"] p, .form .btn'))
+
+  await go(WEEK)
+  await unfold('Нормы')
+  await waitFor(`${rowOfNorm('Сладкое')} !== null`, 'норма «Сладкое»')
+  const { id } = (await baseRows('norms')).find((each) => !each.deleted && each.name === 'Сладкое')
+  const total = (await baseRows('norms')).length
+  const lying = async () => (await baseRows('norms')).find((each) => each.id === id)
+  const other = await secondWindow(WEEK, `document.querySelector('.fold__btn') !== null`, '«Неделя» во втором окне')
+
+  // ─ Там число, здесь имя.
+  await openNorm('Сладкое')
+  await other.inIt(async () => {
+    await openNorm('Сладкое')
+    await typeIn('norm-max', '3')
+    await pressButton('Сохранить')
+  })
+  await typeIn('norm-name', renamed)
+  await pressButton('Сохранить')
+  const both = await lying()
+  check(
+    'норма открыта в двух окнах: там число, здесь имя — в базе оба, форма закрылась без вопросов — Р-93',
+    both?.name === renamed && both.maxDays === 3 && !(await formOpen()),
+    JSON.stringify(both),
+  )
+
+  await openNorm(renamed)
+  await pressButton('Сохранить')
+  const same = await lying()
+  check(
+    '«Сохранить» норму без изменений её не переписывает — Р-93',
+    same?.updatedAt === both?.updatedAt && !(await formOpen()),
+    `${both?.updatedAt} → ${same?.updatedAt}`,
+  )
+
+  // ─ Одно и то же поле: своё осталось, форма говорит об этом и несохранённым себя не считает.
+  await openNorm(renamed)
+  await other.inIt(async () => {
+    await openNorm(renamed)
+    await typeIn('norm-max', '2')
+    await pressButton('Сохранить')
+  })
+  await typeIn('norm-max', '5')
+  await pressButton('Сохранить')
+  await sleep(700)
+  const over = { said: await said(), max: (await lying())?.maxDays, guarded: await guarded() }
+  const overFit = await noteFit()
+  await typeIn('norm-max', '4')
+  await pressButton('Сохранить')
+  const again = { max: (await lying())?.maxDays, open: await formOpen() }
+  check(
+    'одно поле изменили и там и тут: осталось своё, форма называет его и не считает себя несохранённой; правка следом записалась — Р-93',
+    over.said.startsWith('Записано.') && over.said.includes('«не больше»') && over.max === 5 && !over.guarded && again.max === 4 && !again.open,
+    JSON.stringify({ over, again }),
+  )
+
+  // ─ Удалили там: здесь — вопрос; «Вернуть» возвращает ту же норму, «Оставить» — не заводит.
+  const removeThere = () =>
+    other.inIt(async () => {
+      await openNorm(renamed)
+      await act(`window.confirm = () => true`)
+      await pressButton('Удалить')
+    })
+  await openNorm(renamed)
+  await typeIn('norm-max', '6')
+  await removeThere()
+  const stayed = await valueIn('norm-max')
+  await pressButton('Сохранить')
+  const gone = { said: await said(), deleted: (await lying())?.deleted, total: (await baseRows('norms')).length, value: await valueIn('norm-max') }
+  const goneFit = await noteFit()
+  check(
+    'норму удалили там: набранное на месте, «Сохранить» её не заводит, вопрос на экране — Р-93',
+    stayed === '6' && gone.said.includes('удалили') && gone.deleted === true && gone.total === total && gone.value === '6',
+    JSON.stringify({ stayed, ...gone }),
+  )
+  check(
+    'ответы формы нормы на 320 и 360: надписи целиком, кнопки от 44, вбок не листается — Р-93',
+    [...overFit, ...goneFit].every(({ seen }) => fits(seen)),
+    JSON.stringify([...overFit, ...goneFit]),
+  )
+  await pressButton('Вернуть с моей правкой')
+  const revived = { norm: await lying(), total: (await baseRows('norms')).length, open: await formOpen() }
+
+  await openNorm(renamed)
+  await typeIn('norm-name', 'Лишняя')
+  await removeThere()
+  await pressButton('Сохранить')
+  await pressButton('Оставить удалённой')
+  const left = { deleted: (await lying())?.deleted, total: (await baseRows('norms')).length, open: await formOpen(), rows: await run(`document.querySelectorAll('.norm').length`) }
+  check(
+    '«Вернуть с моей правкой» — та же норма с новым числом; «Оставить удалённой» — нормы нет, форма закрыта — Р-93',
+    revived.norm?.deleted === undefined && revived.norm?.maxDays === 6 && revived.total === total && !revived.open &&
+      left.deleted === true && left.total === total && !left.open && left.rows === 0,
+    JSON.stringify({ revived, left }),
+  )
+  await other.close()
+}
+
+/**
+ * Норма калорий в двух окнах (Р-93): в силе обе изменённые границы, спор —
+ * отказ с нынешними числами, снятую там возвращает только набранное здесь.
+ * Последним в части: норму на сегодня ставит сам.
+ */
+async function kcalWindowsScenario() {
+  const today = await daysAgo(0)
+  const flat = (text) => text.replace(/\s/g, ' ')
+  const lying = async () => (await baseRows('meals')).find((each) => each.id === `kcal:${today}`)
+  const bounds = async () => {
+    const norm = await lying()
+    return `${norm?.min ?? '—'} и ${norm?.max ?? '—'}`
+  }
+  const formOpen = () => run(`${fieldNamed('kcal-max')} !== null`)
+  // «Сохранить» есть и у блюда без калорий в том же блоке — своя кнопка у формы.
+  const saveForm = async () => {
+    await act(`document.querySelector('.kcal__form [type="submit"]')?.click()`)
+    await sleep(800)
+  }
+  const openForm = async () => {
+    await waitFor(`document.querySelector('.kcal') !== null`, 'блок «Калории»')
+    await pressButton('Поменять норму калорий')
+    await waitFor(`${fieldNamed('kcal-max')} !== null`, 'форма нормы калорий')
+  }
+
+  await inBase(
+    'trapeza',
+    'meals',
+    `store.put({ id: 'kcal:${today}', since: '${today}', updatedAt: new Date().toISOString(), min: 1800, max: 2500 })`,
+  )
+  await go('/')
+  const block = `${TODAY_READY} && document.querySelector('.kcal') !== null`
+  await reload(block, '«Сегодня» с нормой калорий')
+  const other = await secondWindow('/', block, '«Сегодня» во втором окне')
+  /** Там форма открывается позже: в ней уже записанное здесь. */
+  const setThere = (name, text) =>
+    other.inIt(async () => {
+      await openForm()
+      await typeIn(name, text)
+      await saveForm()
+    })
+
+  await openForm()
+  await setThere('kcal-min', '1900')
+  await typeIn('kcal-max', '2600')
+  await saveForm()
+  const both = await bounds()
+  const note = flat(await run(`document.querySelector('.kcal__saved')?.textContent ?? ''`))
+  check(
+    'норма калорий в двух окнах: там «не меньше», здесь «не больше» — в силе обе — Р-93',
+    both === '1900 и 2600' && note === 'С сегодняшнего дня — 1 900–2 600 ккал.' && !(await formOpen()),
+    `${both}; «${note}»`,
+  )
+
+  const before = (await lying())?.updatedAt
+  await openForm()
+  await saveForm()
+  const after =(await lying())?.updatedAt
+  check(
+    '«Сохранить» норму калорий без изменений закрывает форму и ничего не пишет — Р-93',
+    before === after && !(await formOpen()),
+    `${before} → ${after}`,
+  )
+
+  // ─ Границы спорят: числа — нынешние, записи нет; исправил — записалось.
+  await openForm()
+  await setThere('kcal-min', '2400')
+  await typeIn('kcal-max', '2000')
+  await saveForm()
+  const refused = {
+    said: flat(await run(`document.querySelector('.kcal__form .error')?.textContent ?? ''`)),
+    base: await bounds(),
+    fields: `${await valueIn('kcal-min')} и ${await valueIn('kcal-max')}`,
+  }
+  const fit = await atWidths([320, 360], fitOf('.kcal__form .error, .kcal__form button'))
+  await typeIn('kcal-max', '2700')
+  await saveForm()
+  const fixed = await bounds()
+  check(
+    'границы спорят — отказ с нынешними числами, в базе прежнее, поля показывают спор; исправил — записалось — Р-93',
+    refused.said.includes('не меньше 2 400, не больше 2 000 ккал') &&
+      refused.base === '2400 и 2600' &&
+      refused.fields === '2400 и 2000' &&
+      fixed === '2400 и 2700' &&
+      fit.every(({ seen }) => fits(seen)),
+    `${JSON.stringify(refused)}; ${fixed}; ${JSON.stringify(fit)}`,
+  )
+
+  // ─ Сняли там: форма с набранным остаётся, действует одна изменённая граница.
+  const takeOffThere = () =>
+    other.inIt(async () => {
+      await openForm()
+      await pressButton('Снять норму')
+    })
+  await openForm()
+  await typeIn('kcal-max', '2200')
+  await takeOffThere()
+  const stayed = await valueIn('kcal-max')
+  await saveForm()
+  const alone = await bounds()
+  await go('/week')
+  await unfold('Нормы')
+  await act(`document.querySelector('.norm--kcal button')?.click()`)
+  await sleep(300)
+  await typeIn('kcal-min', '1000')
+  await takeOffThere()
+  const week = await valueIn('kcal-min')
+  await pressButton('Отмена')
+  check(
+    'норму калорий сняли там: набранное здесь на месте — на «Сегодня» и на «Неделе»; сохранил — действует одна изменённая граница — Р-93',
+    stayed === '2200' && alone === '— и 2200' && week === '1000' && (await run(`document.querySelector('.norm--kcal, .kcal__form') === null`)),
+    `«${stayed}»; ${alone}; на «Неделе» «${week}»`,
+  )
+  await other.close()
+}
+
 /**
  * Синхронизация (Этап 2) на подставном GitHub: включить, завести пустой
  * репозиторий, отправить; тихий повтор; коммит другого устройства со вторым
@@ -5637,7 +5933,7 @@ const PARTS = {
   base: [listen, scenario],
   sync: [seedFood, syncScenario, offlineScenario],
   // Лента и markdown читают записи, которые приносит «Неделя».
-  week: [seedSynced, weekScenario, feedScenario, markdownScenario, helpScenario, tapsScenario],
+  week: [seedSynced, weekScenario, feedScenario, markdownScenario, helpScenario, tapsScenario, normWindowsScenario],
   // «Не было» — на дне, который заполнил «Как обычно?».
   repeat: [seedWeeks, repeatScenario, skipScenario],
   // Правке нужна категория, которую завело удаление. Отметки — последними: кисель и торт уходят в архив.
@@ -5645,7 +5941,7 @@ const PARTS = {
   // Самый долгий, один на часть: все формы, «Назад» и вкладки.
   leave: [seedForms, leaveScenario],
   place: [seedHabits, clearScenario, placeScenario],
-  calories: [seedHabits, kcalScenario, fillScenario, aroundScenario],
+  calories: [seedHabits, kcalScenario, fillScenario, aroundScenario, kcalWindowsScenario],
   demo: [seedHabits, neighbourCalls, demoScenario],
 }
 

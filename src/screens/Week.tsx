@@ -12,7 +12,10 @@ import {
   weekStart,
   type DateStr,
 } from '../shared/core/dates.ts'
+import type { Edited } from '../shared/core/edited.ts'
 import { ulid } from '../shared/core/id.ts'
+import type { FieldNames } from '../shared/ui/edited.ts'
+import { EditedNote } from '../shared/ui/EditedNote.tsx'
 import { useOnce } from '../shared/ui/once.ts'
 import type { Category, Norm, Skip } from '../app/model.ts'
 import { activeCategories, sortCategories } from '../modules/food/catalog.ts'
@@ -232,31 +235,35 @@ function NormsBlock({
   kcal: KcalSpan | null
   save: Save
 }) {
-  const [editing, setEditing] = useState<string | null>(null)
+  /** Открытая форма: норма на минуту открытия или новая. */
+  const [editing, setEditing] = useState<Norm | 'new' | null>(null)
+  const opened = editing === 'new' ? null : editing
   const norms = activeNorms(data.norms)
+  // Норму удалили в другом окне, а её форма открыта, — форма остаётся на своём месте и спросит (Р-93).
+  const rows = opened && !norms.some((norm) => norm.id === opened.id) ? activeNorms([...norms, opened]) : norms
   const names = new Map(data.categories.map((category) => [category.id, category.name]))
   const count = norms.length + (kcal === null ? 0 : 1)
 
   /** Форма на блок одна: другая норма закрывает открытую — сначала спросить (Р-91). */
-  function edit(id: string) {
-    if (editing === null) setEditing(id)
-    else askToLeave(() => setEditing(id))
+  function edit(which: Norm | 'new') {
+    if (editing === null) setEditing(which)
+    else askToLeave(() => setEditing(which))
   }
 
   return (
     <Fold id="week:norms" title="Нормы" summary={`${count} ${plural(count, FORMS.norm)}`}>
-      {norms.length === 0 && editing !== 'new' && (
+      {rows.length === 0 && editing !== 'new' && (
         <p className="muted">
           {kcal === null ? 'Норм пока нет' : 'Норм по категориям пока нет'}. Норма — сколько дней в неделю бывает
           набор категорий: «сладкое — не больше четырёх дней», «овощи — не меньше пяти».
         </p>
       )}
       <ul className="plain">
-        {kcal && <KcalNormRow span={kcal} records={data.meals} />}
-        {norms.map((norm, at) =>
-          editing === norm.id ? (
+        <KcalNormRow span={kcal} records={data.meals} />
+        {rows.map((norm) =>
+          opened?.id === norm.id ? (
             <li key={norm.id}>
-              <NormEditor norm={norm} data={data} today={today} save={save} onDone={() => setEditing(null)} />
+              <NormEditor norm={opened} data={data} today={today} save={save} onDone={() => setEditing(null)} />
             </li>
           ) : (
             <NormRow
@@ -266,10 +273,10 @@ function NormsBlock({
               today={today}
               index={index}
               names={names}
-              first={at === 0}
-              last={at === norms.length - 1}
+              first={norm === norms[0]}
+              last={norm === norms[norms.length - 1]}
               onMove={(step) => void save(() => db.putMany('norms', moveNorm(data.norms, norm.id, step)))}
-              onEdit={() => edit(norm.id)}
+              onEdit={() => edit(norm)}
             />
           ),
         )}
@@ -346,7 +353,22 @@ function sorted(input: NormInput): NormInput {
   return { ...input, categoryIds: [...input.categoryIds].sort() }
 }
 
-/** Форма нормы (Р-24, Р-25):название, категории по группам, правила, день начала. */
+/** Поля нормы в ответе «пока форма была открыта, изменили и это: …» (Я-68 «FamilyCore»). */
+const NORM_FIELDS: FieldNames<Norm> = {
+  name: 'название',
+  categoryIds: 'категории',
+  minDays: '«не меньше»',
+  maxDays: '«не больше»',
+  since: '«с какого дня»',
+}
+
+/** «Не меньше» и «не больше» — из одной формы: иначе вышло бы «не меньше 5, не больше 3». */
+const NORM_TOGETHER = [['minDays', 'maxDays']] as const
+
+/**
+ * Форма нормы (Р-24, Р-25): название, категории по группам, правила, день начала.
+ * Правка пишет только изменённое — поверх нормы, какая лежит в базе сейчас (Р-93).
+ */
 function NormEditor({
   norm,
   data,
@@ -354,17 +376,22 @@ function NormEditor({
   save,
   onDone,
 }: {
+  /** Норма на минуту открытия; нет — форма новой. */
   norm?: Norm
   data: Data
   today: DateStr
   save: Save
   onDone: () => void
 }) {
-  // С тем, с чем открылась: после записи форма закрывается (Р-91).
-  const [start] = useState<NormInput>(() => normInput(norm))
+  // С чем форму открыли — запись и поля: не живая норма, иначе прежнее в полях сойдёт за правку.
+  const [opened, setOpened] = useState(norm)
+  const [start, setStart] = useState<NormInput>(() => normInput(norm))
   const [input, setInput] = useState(start)
-  useUnsaved(differs(sorted(start), sorted(input)))
+  const dirty = differs(sorted(start), sorted(input))
+  useUnsaved(dirty)
   const [problem, setProblem] = useState('')
+  /** Норму тем временем изменили или удалили — что сказать человеку. */
+  const [result, setResult] = useState<Edited<Norm> | null>(null)
   // Двойной тап по «Сохранить» не заводит вторую такую же норму (Я-49 «FamilyCore»).
   const { busy, once } = useOnce()
   // Категория в архиве видна, только если уже стоит в норме.
@@ -373,15 +400,36 @@ function NormEditor({
   )
   const groups = groupsOf(shown)
 
-  async function submit() {
+  /** `revive` — человек ответил «вернуть»: норму удалили, пока форма была открыта. */
+  async function submit(revive = false) {
+    setResult(null)
     const read = readNorm(input, data.categories, today)
     if ('problem' in read) {
       setProblem(read.problem)
       return
     }
     setProblem('')
-    const record = norm ? applyNorm(norm, read.changes, nowIso()) : createNorm(data.norms, read.changes, ulid(), nowIso())
-    if (await save(() => db.put('norms', record))) onDone()
+    if (!opened) {
+      const record = createNorm(data.norms, read.changes, ulid(), nowIso())
+      if (await save(() => db.put('norms', record))) onDone()
+      return
+    }
+    // Та же сборка из нетронутых полей: порядок категорий и пробелы за правку не сойдут.
+    const clean = readNorm(start, data.categories, today)
+    await save(async () => {
+      const saved = await db.putEdited('norms', opened, applyNorm(opened, read.changes, opened.updatedAt), {
+        untouched: 'problem' in clean ? undefined : applyNorm(opened, clean.changes, opened.updatedAt),
+        together: NORM_TOGETHER,
+        revive,
+      })
+      if (saved.kind === 'saved') return onDone()
+      if (saved.kind === 'over') {
+        // Записано, а форма остаётся с ответом: открытое теперь — с этой правкой.
+        setOpened(saved.opened)
+        setStart(input)
+      }
+      setResult(saved)
+    })
   }
 
   async function remove(norm: Norm) {
@@ -400,7 +448,7 @@ function NormEditor({
       noValidate
       onSubmit={(event) => {
         event.preventDefault()
-        void once(submit)
+        void once(() => submit())
       }}
     >
       <label className="field">
@@ -468,16 +516,14 @@ function NormEditor({
         />
       </label>
       {problem && <p className="error">{problem}</p>}
+      <EditedNote
+        result={result}
+        names={NORM_FIELDS}
+        onRevive={() => void once(() => submit(true))}
+        // «Понятно» закрывает форму, если после ответа ничего не дописали.
+        onClose={() => (result?.kind === 'over' && dirty ? setResult(null) : onDone())}
+      />
       <div className="form__actions">
-        {norm && (
-          <button
-            type="button"
-            className="btn btn--danger"
-            onClick={() => void remove(norm)}
-          >
-            Удалить
-          </button>
-        )}
         <button type="button" className="btn" onClick={onDone}>
           Отмена
         </button>
@@ -485,6 +531,14 @@ function NormEditor({
           Сохранить
         </button>
       </div>
+      {/* Своей строкой, как у записи (Р-75): три кнопки в ряд на узкий телефон не входят. */}
+      {norm && (
+        <div className="cat__remove">
+          <button type="button" className="btn btn--danger" onClick={() => void remove(norm)}>
+            Удалить
+          </button>
+        </div>
+      )}
     </form>
   )
 }

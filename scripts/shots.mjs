@@ -143,6 +143,35 @@ async function oldTrip() {
   await send('Page.reload')
 }
 
+/**
+ * Правка соседнего окна, пока форма открыта (Р-93): `work` меняет хранилище базы
+ * демо мимо страницы. Следом в поле формы набрано `text`, и нажато «Сохранить».
+ */
+const editedElsewhere = (store, work, form, name, text) => async () => {
+  await run(`new Promise((done, fail) => {
+    const request = indexedDB.open('trapeza-demo')
+    request.onerror = () => fail(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('${store}', 'readwrite')
+      const store = tx.objectStore('${store}')
+      ;${work}
+      tx.oncomplete = () => { request.result.close(); done(true) }
+      tx.onerror = () => fail(tx.error)
+    }
+  })`)
+  await run(`(() => {
+    const input = document.querySelector('[name="${name}"]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '${text}')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await waitFor(`document.querySelector('[name="${name}"]').value === '${text}'`, `набранное в поле ${name}`)
+  await tap(`${form} button[type="submit"]`, 'Сохранить')()
+}
+
+/** Меняет все нормы недели: какая из них открыта, снаружи не видно. */
+const everyNorm = (change) =>
+  `store.getAll().onsuccess = ({ target }) => target.result.forEach((norm) => store.put({ ...norm, ${change} }))`
+
 /** Ответ ИИ с блюдами — в поле импорта, и «Разобрать». */
 const answer = (dishes) => async () => {
   await run(`(() => {
@@ -250,6 +279,48 @@ const SCREENS = [
     title: 'Неделя',
     ready: exists('.norm--kcal'),
     steps: [[tap('.norm--kcal button', 'Калории'), `${fieldFits('kcal-min')} && ${fieldFits('kcal-max')}`]],
+  },
+  {
+    // Норму поправили в другом окне, пока форма открыта (Р-93): записано, и сказано, что осталось своё.
+    name: 'week-norm-over',
+    route: '/week',
+    title: 'Неделя',
+    ready: exists('[aria-label^="Поправить норму: "]'),
+    steps: [
+      [tap('[aria-label^="Поправить норму: "]'), fieldFits('norm-name')],
+      [editedElsewhere('norms', everyNorm(`name: 'Из другого окна'`), '.norm__categories ~ .form__actions', 'norm-name', 'Моё название'), exists('.form [role="alert"]')],
+    ],
+  },
+  {
+    // Норму удалили в другом окне: ничего не записано, вернуть её или нет — решает человек.
+    name: 'week-norm-gone',
+    route: '/week',
+    title: 'Неделя',
+    ready: exists('[aria-label^="Поправить норму: "]'),
+    steps: [
+      [tap('[aria-label^="Поправить норму: "]'), fieldFits('norm-name')],
+      [editedElsewhere('norms', everyNorm('deleted: true'), '.norm__categories ~ .form__actions', 'norm-name', 'Моё название'), exists('.form [role="alert"] .error')],
+    ],
+  },
+  {
+    // В другом окне подняли «не меньше», здесь опустили «не больше»: отказ с нынешними числами.
+    name: 'week-kcal-clash',
+    route: '/week',
+    title: 'Неделя',
+    ready: exists('.norm--kcal'),
+    steps: [
+      [tap('.norm--kcal button', 'Калории'), fieldFits('kcal-max')],
+      [
+        editedElsewhere(
+          'meals',
+          `store.put({ id: 'kcal:${NOW.slice(0, 10)}', since: '${NOW.slice(0, 10)}', updatedAt: '${new Date(NOW).toISOString()}', min: 2400 })`,
+          '.kcal__form',
+          'kcal-max',
+          '2000',
+        ),
+        exists('.kcal__form .error'),
+      ],
+    ],
   },
   { name: 'month', route: `/week?m=${MONTH}`, title: 'Месяц', ready: exists('.norm') },
   { name: 'dishes', route: '/dishes', title: 'Блюда', ready: exists('.dish-group') },

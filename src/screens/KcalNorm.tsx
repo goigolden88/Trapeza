@@ -15,11 +15,10 @@ import {
   kcalRulesText,
   kcalStateText,
   kcalUnknown,
-  readKcalNorm,
   type KcalInput,
   type KcalRules,
 } from '../modules/food/kcalNorm.ts'
-import { useSharedSettings, type Food } from '../modules/food/useFood.ts'
+import { useSharedSettings, writeKcalNorm, type Food } from '../modules/food/useFood.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
 import { differs } from '../shared/ui/leave.ts'
 import { useOnce } from '../shared/ui/once.ts'
@@ -50,13 +49,26 @@ export function KcalBlock({
 }: {
   day: DateStr
   today: DateStr
-  /** Норма, действующая в этот день. */
-  rules: KcalRules
+  /** Норма, действующая в этот день; её нет — null. */
+  rules: KcalRules | null
   /** Живые записи дня. */
   records: Intake[]
   data: Food['data']
   dishes: ReadonlyMap<string, Dish>
 }) {
+  const norm = useNormForm(data.meals)
+  if (rules === null) {
+    // Блока без нормы нет. Но сняли её в другом окне, а форма здесь открыта, — набранное остаётся (Р-93).
+    if (!norm.form) return null
+    return (
+      <Fold id="today:kcal" title="Калории">
+        <div className="kcal">
+          <NormEditor key="norm" norm={norm} />
+        </div>
+      </Fold>
+    )
+  }
+
   // Тот же судья, что у «Недели», среза и текста для ИИ (Р-83).
   const judged = kcalJudge(data, dishes, today)(day).day
   const { sum, past } = judged
@@ -86,7 +98,8 @@ export function KcalBlock({
             {unknown.lost > 0 && <span className="muted">удалённое блюдо</span>}
           </div>
         )}
-        <KcalNormEditor records={data.meals} />
+        {/* Ключ — тот же, что без нормы: сняли её — форма остаётся с набранным. */}
+        <NormEditor key="norm" norm={norm} />
       </div>
     </Fold>
   )
@@ -157,23 +170,26 @@ function useNormForm(records: Records) {
   const now = useToday()
   const [open, setOpen] = useState(false)
   /** Что записано: норма действует с сегодняшнего дня, и на прошлом дне иначе не видно ничего. */
-  const [saved, setSaved] = useState('')
+  const [saved, setSaved] = useState<KcalRules | null>(null)
   const current = kcalNormOn(records, now)
+  const text = saved && kcalRulesText(saved)
 
   return {
     current,
     show: () => {
-      setSaved('')
+      setSaved(null)
       setOpen(true)
     },
-    saved: saved && <p className="kcal__saved muted">{saved}</p>,
+    // Норму поменяли в другом месте — о записанном здесь речи больше нет.
+    saved: text !== null && text === kcalRulesText(current ?? {}) && (
+      <p className="kcal__saved muted">{text ? `С сегодняшнего дня — ${text}.` : 'С сегодняшнего дня нормы нет.'}</p>
+    ),
     form: open && (
       <KcalNormForm
         current={current}
-        onCancel={() => setOpen(false)}
+        onClose={() => setOpen(false)}
         onDone={(rules) => {
-          const text = kcalRulesText(rules)
-          setSaved(text ? `С сегодняшнего дня — ${text}.` : 'С сегодняшнего дня нормы нет.')
+          setSaved(rules)
           setOpen(false)
         }}
       />
@@ -182,11 +198,15 @@ function useNormForm(records: Records) {
 }
 
 /**
- * Кнопка и форма нормы на своём месте: в блоке, в «Итоге дня» и в «Настройках».
+ * Кнопка и форма нормы на своём месте: в «Итоге дня» и в «Настройках».
  * `offer` — только предложить: норма уже есть — кнопки нет, она в блоке.
  */
 export function KcalNormEditor({ records, offer = false }: { records: Records; offer?: boolean }) {
-  const { current, show, saved, form } = useNormForm(records)
+  return <NormEditor norm={useNormForm(records)} offer={offer} />
+}
+
+function NormEditor({ norm, offer = false }: { norm: ReturnType<typeof useNormForm>; offer?: boolean }) {
+  const { current, show, saved, form } = norm
   if (form) return form
 
   return (
@@ -201,10 +221,15 @@ export function KcalNormEditor({ records, offer = false }: { records: Records; o
   )
 }
 
-/** Первая строка «Норм» на «Неделе» (Р-83): сколько дней в норме и правило; тап — форма. */
-export function KcalNormRow({ span, records }: { span: KcalSpan; records: Records }) {
+/**
+ * Первая строка «Норм» на «Неделе» (Р-83): сколько дней в норме и правило; тап —
+ * форма. Нормы на неделе не было — строки нет; сняли её в другом окне, пока форма
+ * открыта, — форма остаётся (Р-93).
+ */
+export function KcalNormRow({ span, records }: { span: KcalSpan | null; records: Records }) {
   const { show, saved, form } = useNormForm(records)
   if (form) return <li>{form}</li>
+  if (span === null) return null
 
   return (
     <li className="norm norm--kcal">
@@ -219,38 +244,52 @@ export function KcalNormRow({ span, records }: { span: KcalSpan; records: Record
   )
 }
 
-/** Одно число или оба. «Снять» — у действующей: прошлые дни остаются при своей норме. */
+/**
+ * Одно число или оба; пишется только изменённое — поверх действующей нормы (Р-93).
+ * «Снять» — у действующей, целиком: прошлые дни остаются при своей норме.
+ */
 function KcalNormForm({
   current,
   onDone,
-  onCancel,
+  onClose,
 }: {
   current: KcalRules | null
   onDone: (rules: KcalRules) => void
-  onCancel: () => void
+  onClose: () => void
 }) {
-  // С тем, с чем открылась: после записи форма закрывается (Р-91).
-  const [start] = useState<KcalInput>(() => kcalInput(current))
+  // С тем, с чем открылась: после записи форма закрывается (Р-91). Отказ ставит сюда нынешние числа.
+  const [start, setStart] = useState<KcalInput>(() => kcalInput(current))
   const [input, setInput] = useState(start)
   useUnsaved(differs(start, input))
   const [problem, setProblem] = useState('')
   const { busy, once } = useOnce()
 
-  async function write(rules: KcalRules) {
-    try {
-      // День — в миг записи: форму могли открыть до полуночи.
-      await db.put('meals', createKcalNorm(rules, today(), nowIso()))
-    } catch (failure) {
-      setProblem(failure instanceof Error ? failure.message : 'Неизвестная ошибка')
-      return
-    }
-    onDone(rules)
-  }
+  /** Одна запись за раз; сбой — словами под полями. */
+  const write = (action: () => Promise<void>) =>
+    void once(async () => {
+      setProblem('')
+      try {
+        await action()
+      } catch (failure) {
+        setProblem(failure instanceof Error ? failure.message : 'Неизвестная ошибка')
+      }
+    })
 
   async function submit() {
-    const read = readKcalNorm(input)
-    if ('problem' in read) setProblem(read.problem)
-    else await write(read.rules)
+    const edit = await writeKcalNorm(start, input)
+    if ('problem' in edit) {
+      setProblem(edit.problem)
+      setStart(edit.start)
+      setInput(edit.input)
+    } else if (edit.rules) onDone(edit.rules)
+    // Не трогали — писать было нечего.
+    else onClose()
+  }
+
+  async function takeOff() {
+    // День — в миг записи: форму могли открыть до полуночи.
+    await db.put('meals', createKcalNorm({}, today(), nowIso()))
+    onDone({})
   }
 
   return (
@@ -259,7 +298,7 @@ function KcalNormForm({
       noValidate
       onSubmit={(event) => {
         event.preventDefault()
-        void once(submit)
+        write(submit)
       }}
     >
       <p className="muted">Одно число или оба, в ккал на день. Действует с сегодняшнего дня; прошлые дни — при своей норме.</p>
@@ -285,7 +324,7 @@ function KcalNormForm({
       </label>
       {problem && <p className="error">{problem}</p>}
       <div className="form__actions">
-        <button type="button" className="btn" onClick={onCancel}>
+        <button type="button" className="btn" onClick={onClose}>
           Отмена
         </button>
         <button type="submit" className="btn btn--primary" disabled={busy}>
@@ -295,7 +334,7 @@ function KcalNormForm({
       {/* Своей строкой, как «Удалить» у записи: три кнопки в ряд на узкий телефон не входят. */}
       {current && (
         <div className="cat__remove">
-          <button type="button" className="btn" disabled={busy} onClick={() => void once(() => write({}))}>
+          <button type="button" className="btn" disabled={busy} onClick={() => write(takeOff)}>
             Снять норму
           </button>
         </div>

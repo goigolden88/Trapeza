@@ -97,6 +97,40 @@ export function readKcalNorm(input: KcalInput): { rules: KcalRules } | { problem
   return { rules: rulesOf({ min, max }) }
 }
 
+/**
+ * Чем кончилось «Сохранить» (Р-93): числа новой нормы; `null` — форму не
+ * трогали, писать нечего; отказ — и форма, в которой нетронутое поле показывает
+ * действующее сейчас число: спорят именно с ним.
+ */
+export type KcalEdit = { rules: KcalRules | null } | { problem: string; start: KcalInput; input: KcalInput }
+
+/**
+ * Правка нормы поверх действующей (Р-93). `start` — с чем форму открыли,
+ * `current` — норма из базы в миг записи: из формы берётся только изменённая
+ * граница, другая — какая действует сейчас. Норму тем временем сняли — остаётся
+ * одна изменённая.
+ */
+export function editKcalNorm(start: KcalInput, input: KcalInput, current: KcalRules | null): KcalEdit {
+  const own = {
+    min: readCount(start.min) !== readCount(input.min),
+    max: readCount(start.max) !== readCount(input.max),
+  }
+  if (!own.min && !own.max && (start.min || start.max || current)) return { rules: null }
+
+  const now = kcalInput(current)
+  const merged = { min: own.min ? input.min : now.min, max: own.max ? input.max : now.max }
+  const read = readKcalNorm(merged)
+  if ('rules' in read) return read
+
+  // Оба числа верны, а вместе не годятся: какие они сейчас, из одной формы не видно.
+  const min = readCount(merged.min)
+  const max = readCount(merged.max)
+  const numbers = min && max ? `: не меньше ${formatKcal(min)}, не больше ${formatKcal(max)} ккал` : ''
+  const elsewhere = (!own.min && now.min !== start.min) || (!own.max && now.max !== start.max)
+  const why = elsewhere ? 'Норму тем временем поменяли в другом окне или на другом устройстве. ' : ''
+  return { problem: `${why}${read.problem}${numbers}`, start: now, input: merged }
+}
+
 // ─── Исход дня ─────────────────────────────────────────────────────────────
 
 /** День для нормы: известная сумма, пропущенные основные приёмы, кончился ли. */

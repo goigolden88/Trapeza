@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { db } from '../../app/core.ts'
 import type { CookPick, Intake, Meal, SharedRecord, Skip, SyncedStore } from '../../app/model.ts'
-import { nowIso, type DateStr } from '../../shared/core/dates.ts'
+import { nowIso, today, type DateStr } from '../../shared/core/dates.ts'
 import { ulid } from '../../shared/core/id.ts'
 import { reconcilePlan, type CatalogData, type CatalogPlan } from './catalog.ts'
 import { dayMeals, tapDish } from './day.ts'
 import { editDish, editIntake, type DishInput, type Draft, type IntakeInput } from './forms.ts'
+import { createKcalNorm, editKcalNorm, kcalNormOn, type KcalEdit, type KcalInput } from './kcalNorm.ts'
 import { tapDishAt } from './places.ts'
 import { rateRecord } from './rating.ts'
 import { liftedSkips } from './skips.ts'
@@ -190,6 +191,22 @@ export function writeDishEdit(id: string, draft: Draft<DishInput>, archive = fal
     else if (edit.dish !== dish) await db.put('dishes', edit.dish)
     return ''
   })
+}
+
+/**
+ * «Сохранить» в форме нормы калорий (Р-93): изменённая граница — поверх нормы,
+ * которая действует сейчас, одним чтением и записью. Форму не трогали или она
+ * не годится — в базу не пишет. День — в миг записи: форму могли открыть до
+ * полуночи.
+ */
+export async function writeKcalNorm(start: KcalInput, input: KcalInput): Promise<KcalEdit> {
+  const since = today()
+  let edit: KcalEdit = { rules: null }
+  await db.updateMany('meals', (fresh) => {
+    edit = editKcalNorm(start, input, kcalNormOn(fresh, since))
+    return 'rules' in edit && edit.rules ? [createKcalNorm(edit.rules, since, nowIso())] : []
+  })
+  return edit
 }
 
 /** Очередь правок «На эту неделю» — по той же причине, что у тапов. */

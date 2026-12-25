@@ -3,6 +3,7 @@ import type { Dish, Intake, KcalNorm, MainMeals, Meal } from '../../app/model.ts
 import { sumKcal, type KcalSum } from './kcal.ts'
 import {
   createKcalNorm,
+  editKcalNorm,
   kcalBasisText,
   kcalInput,
   kcalNormOn,
@@ -13,6 +14,7 @@ import {
   kcalStateText,
   kcalUnknown,
   readKcalNorm,
+  type KcalInput,
   type KcalRules,
 } from './kcalNorm.ts'
 import { MAIN_MEALS, MAIN_MEALS_ID, readMainMeals, skippedKeys, withMainMeal } from './skips.ts'
@@ -260,6 +262,72 @@ describe('форма нормы', () => {
     }
     expect(readKcalNorm({ min: '2300', max: '2200' })).toEqual({
       problem: '«Не меньше» получилось больше, чем «не больше»',
+    })
+  })
+
+  describe('поверх действующей — Р-93', () => {
+    const opened = kcalInput(BOTH)
+    const edit = (input: Partial<KcalInput>, current: KcalRules | null, start = opened) => {
+      const made = editKcalNorm(start, { ...start, ...input }, current)
+      return 'problem' in made ? { ...made, problem: flat(made.problem) } : made
+    }
+
+    it('тронута одна граница — другая остаётся, какой её сделали там', () => {
+      expect(edit({ max: '2 500' }, { min: 1900, max: 2200 })).toEqual({ rules: { min: 1900, max: 2500 } })
+      expect(edit({ min: '1700' }, { min: 1800, max: 2400 })).toEqual({ rules: { min: 1700, max: 2400 } })
+      expect(edit({ max: '' }, { min: 1900, max: 2200 })).toEqual({ rules: { min: 1900 } })
+      expect(edit({ max: '2500' }, { max: 2200 })).toEqual({ rules: { max: 2500 } })
+      expect(edit({ min: '1500' }, MAX, kcalInput(null))).toEqual({ rules: { min: 1500, max: 2200 } })
+    })
+
+    it('одну границу изменили и там и тут — остаётся набранное; тронуты обе — обе из формы', () => {
+      expect(edit({ max: '2500' }, { min: 1800, max: 2300 })).toEqual({ rules: { min: 1800, max: 2500 } })
+      expect(edit({ min: '1000', max: '1500' }, { min: 1900, max: 2400 })).toEqual({ rules: { min: 1000, max: 1500 } })
+    })
+
+    it('не тронута ни одна — писать нечего, что бы ни было там; пробел между разрядами — не правка', () => {
+      for (const current of [BOTH, MIN, null]) {
+        expect(edit({}, current)).toEqual({ rules: null })
+        expect(edit({ min: ' 1 800' }, current)).toEqual({ rules: null })
+      }
+      expect(edit({}, MIN, kcalInput(null))).toEqual({ rules: null })
+      expect(edit({}, null, kcalInput(null))).toMatchObject({ problem: 'Впишите хотя бы одно число' })
+    })
+
+    it('норму там сняли — действует одна изменённая граница', () => {
+      expect(edit({ max: '2500' }, null)).toEqual({ rules: { max: 2500 } })
+      expect(edit({ max: '' }, null)).toEqual({
+        problem: 'Норму тем временем поменяли в другом окне или на другом устройстве. Впишите хотя бы одно число',
+        start: { min: '', max: '' },
+        input: { min: '', max: '' },
+      })
+    })
+
+    it('границы спорят — отказ с нынешними числами; нетронутое поле показывает их, набранное на месте', () => {
+      const refused = edit({ max: '2100' }, { min: 2150, max: 2200 })
+      expect(refused).toEqual({
+        problem:
+          'Норму тем временем поменяли в другом окне или на другом устройстве. ' +
+          '«Не меньше» получилось больше, чем «не больше»: не меньше 2 150, не больше 2 100 ккал',
+        start: { min: '2150', max: '2200' },
+        input: { min: '2150', max: '2100' },
+      })
+      // Ещё раз «Сохранить» чужого не стирает: отказ прежний, пока человек не изменит число сам.
+      if (!('problem' in refused)) throw new Error('ждали отказа')
+      const again = (input: Partial<KcalInput>) =>
+        editKcalNorm(refused.start, { ...refused.input, ...input }, { min: 2150, max: 2200 })
+      expect(again({})).toMatchObject({ input: { min: '2150', max: '2100' } })
+      expect(again({ min: '1800' })).toEqual({ rules: { min: 1800, max: 2100 } })
+    })
+
+    it('спор внутри одной формы и кривое число — отказ без слов о другом окне', () => {
+      expect(edit({ min: '2300' }, BOTH)).toMatchObject({
+        problem: '«Не меньше» получилось больше, чем «не больше»: не меньше 2 300, не больше 2 200 ккал',
+      })
+      expect(edit({ min: 'много' }, BOTH)).toMatchObject({
+        problem: '«Не меньше» — целое число больше нуля',
+        input: { min: 'много', max: '2200' },
+      })
     })
   })
 
