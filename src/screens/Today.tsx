@@ -56,6 +56,7 @@ import {
 import { weekRoute } from '../modules/food/week.ts'
 import { DemoOffer } from '../shared/ui/Demo.tsx'
 import { Fold } from '../shared/ui/Fold.tsx'
+import { askToLeave, differs } from '../shared/ui/leave.ts'
 import { useOnce } from '../shared/ui/once.ts'
 import { IosNote } from '../shared/ui/Install.tsx'
 import { Nearby } from '../shared/ui/Nearby.tsx'
@@ -63,6 +64,7 @@ import { useNow } from '../shared/ui/useNow.ts'
 import { syncDot } from '../shared/ui/syncDot.ts'
 import { useSyncStatus } from '../shared/ui/useSync.ts'
 import { useToday } from '../shared/ui/useToday.ts'
+import { useUnsaved } from '../shared/ui/useUnsaved.ts'
 import { AskAiLink } from '../shared/screens/AskAi.tsx'
 import { OnThisDay } from '../shared/screens/OnThisDay.tsx'
 import { useFirstRun } from '../shared/screens/useFirstRun.ts'
@@ -429,6 +431,17 @@ function MealBlock({
           : 'не записан'
   const marks = [summary, current ? 'сейчас' : ''].filter((each) => each !== '')
 
+  /** Другая запись закрывает открытую в этом же приёме: набрано в ней — сначала спросить (Р-91). */
+  function edit(record: Intake) {
+    const show = () => edits.open(record.id, {}, records.map((each) => each.id))
+    const typed = records.some((each) => {
+      const saved = intakeInput(each)
+      return differs(saved, withDraft(saved, edits.get(each.id) ?? {}))
+    })
+    if (typed) askToLeave(show)
+    else show()
+  }
+
   return (
     <section className="block meal">
       <h2 className="fold__head">
@@ -459,7 +472,7 @@ function MealBlock({
                 record={record}
                 dish={dishes.get(record.dishId)}
                 places={places}
-                onEdit={() => edits.open(record.id, {}, records.map((each) => each.id))}
+                onEdit={() => edit(record)}
               />
             )
           })}
@@ -550,6 +563,7 @@ function RecordEditor({
   const input = withDraft(saved, draft)
   const setInput = (next: IntakeInput) => onDraft(draftOf(saved, next))
   const [problem, setProblem] = useState('')
+  useUnsaved(differs(saved, input))
   // Набранное в «Где» — отбор подсказок. Место, что уже стояло в записи или
   // поставлено тапом, отбором не считается: сменить его — тоже один тап.
   const [typedPlace, setTypedPlace] = useState('')
@@ -866,6 +880,7 @@ function MealSkip({
 /** Причина «Не было» — по желанию (Р-59): «Готово» и с пустым полем. */
 function SkipForm({ onDone, onCancel }: { onDone: (reason: string) => Promise<void>; onCancel: () => void }) {
   const [reason, setReason] = useState('')
+  useUnsaved(differs('', reason))
   return (
     <form
       className="form skip-form"
@@ -960,6 +975,12 @@ function Usual({
   // Пока у приёма вписывают причину «Не было», «Записать все» нет: она записала бы и его.
   const skipping = rows.some((row) => skipKey(row.date, row.meal) === asking)
 
+  /** «Не было» у другого приёма закрывает открытую причину — сначала спросить (Р-91). */
+  function ask(key: string) {
+    if (asking === null) setAsking(key)
+    else askToLeave(() => setAsking(key))
+  }
+
   async function skip(row: Unanswered, reason: string) {
     if (await writeSkip(save, row.date, row.meal, reason)) {
       setAsking(null)
@@ -987,7 +1008,7 @@ function Usual({
                   >
                     {offerText(row.offer, row.meal, dishes)}
                   </button>
-                  <button type="button" className="btn" onClick={() => setAsking(key)}>
+                  <button type="button" className="btn" onClick={() => ask(key)}>
                     Не было
                   </button>
                 </div>
@@ -1133,13 +1154,23 @@ function SaveTemplate({
 }) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState(() => defaultTemplateName(kind))
+  // Название в миг открытия: после записи в поле остаётся прежнее, и набранным оно не считается (Р-91).
+  const [start, setStart] = useState(name)
+  useUnsaved(open && differs(start, name))
   // Двойной тап по «Сохранить» не заводит второй такой же шаблон.
   const { busy, once } = useOnce()
   const label = kind === 'day' ? 'Сохранить день как шаблон' : 'Сохранить как шаблон'
 
   if (!open) {
     return (
-      <button type="button" className="link-btn meal__save" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="link-btn meal__save"
+        onClick={() => {
+          setStart(name)
+          setOpen(true)
+        }}
+      >
         {label}
       </button>
     )

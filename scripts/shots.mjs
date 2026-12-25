@@ -831,12 +831,13 @@ async function enterDemo() {
   await tap('.demo-offer .btn--primary')()
   await waitFor(`${exists('.demo-bar')} && ${exists('.meal')}`, 'приёмы на «Сегодня» в демо')
 
-  // «Что нового» стоит над приёмами до «Понятно» и меняется с каждым выпуском.
-  // Закрывается, как это делает человек; сам список виден в «Настройках».
+  // «Понятно» — у «Что нового» и приветствия: они встают над приёмами. В демо их нет (Я-64 «FamilyCore»),
+  // но появятся — закрываются, как это делает человек; сам список виден в «Настройках».
   const news = `[...document.querySelectorAll('button')].some((el) => el.textContent.trim() === 'Понятно')`
-  await waitFor(news, '«Что нового» в демо')
+  await settled()
+  if (!(await run(news))) return
   await tap('button', 'Понятно')()
-  await waitFor(`!${news}`, '«Сегодня» без «Что нового»')
+  await waitFor(`!${news}`, '«Сегодня» без «Понятно»')
 }
 
 async function take({ name, route, title, ready, steps = [] }) {

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { Aisle, Category, Dish, Ingredient, Intake } from '../../app/model.ts'
+import { differs } from '../../shared/ui/leave.ts'
 import {
   amountText,
   applyDish,
+  dishAsWritten,
   dishDraft,
   dishFacts,
   dishInput,
@@ -226,6 +228,36 @@ describe('правка блюда поверх свежей записи — Р-
   it('отказы прежние: занятое название и кривое число', () => {
     expect(edited(borsch, { name: 'Кисель' }, borsch)).toHaveProperty('problem', expect.stringContaining('в архиве'))
     expect(edited(borsch, { portionGrams: 'много' }, borsch)).toEqual({ problem: 'Порция — число больше нуля' })
+  })
+})
+
+describe('блюдо в том виде, в каком запишется, — Р-91', () => {
+  const beet: Ingredient = { product: 'Свёкла', amount: 100, unit: 'g', aisle: 'produce' }
+  const saved: Dish = { ...borsch, recipe: 'Порций: 6', ingredients: [beet] }
+  /** Есть ли что терять в карточке этого блюда. */
+  const lost = (dish: Dish | undefined, typed: Partial<DishInput>) =>
+    differs(dishAsWritten(dishInput(dish)), dishAsWritten({ ...dishInput(dish), ...typed }))
+
+  it('нетронутая форма и то, что запишется так же, — терять нечего', () => {
+    expect(lost(saved, {})).toBe(false)
+    expect(lost(saved, { ingredients: [...dishInput(saved).ingredients, emptyIngredient()] })).toBe(false)
+    expect(lost(undefined, { ingredients: [{ ...emptyIngredient(), aisle: 'produce' }] })).toBe(false)
+    expect(lost(undefined, { recipe: RECIPE_TEMPLATE })).toBe(false)
+    expect(lost(saved, { recipe: 'Порций: 6\n\n' })).toBe(false)
+    expect(lost(saved, { name: ' Борщ  ', portionGrams: '300,0', kcal100: '49.5' })).toBe(false)
+    expect(lost(saved, { ingredients: [{ product: 'Свёкла ', amount: '100.0', unit: 'g', aisle: 'produce' }] })).toBe(false)
+  })
+
+  it('набранное — и начатое, и кривое — терять есть что', () => {
+    expect(lost(saved, { portionGrams: '250' })).toBe(true)
+    expect(lost(saved, { portionGrams: 'много' })).toBe(true)
+    expect(lost(saved, { portionGrams: '' })).toBe(true)
+    expect(lost(saved, { categoryId: '' })).toBe(true)
+    expect(lost(saved, { recipe: `${RECIPE_TEMPLATE}Без уксуса` })).toBe(true)
+    expect(lost(saved, { ingredients: [] })).toBe(true)
+    expect(lost(saved, { notAtHome: true })).toBe(true)
+    expect(lost(undefined, { ingredients: [{ ...emptyIngredient(), amount: '5' }] })).toBe(true)
+    expect(lost(undefined, { ingredients: [{ ...emptyIngredient(), product: 'Соль' }] })).toBe(true)
   })
 })
 

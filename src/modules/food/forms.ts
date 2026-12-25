@@ -237,6 +237,39 @@ export function dishDraft(dish: Dish, input: DishInput): Draft<DishInput> {
   return draftOf(dishInput(dish), input, ['ingredients', 'notAtHome'])
 }
 
+/** Число поля — одним видом: «45.0» и «45» запишутся одинаково. Не число — как набрано. */
+function numberAsWritten(text: string): string {
+  const value = numberOf(text)
+  return value === null ? text.trim() : numberText(value)
+}
+
+/**
+ * Форма блюда в том виде, в каком она запишется, — чтобы сравнить набранное
+ * с записанным (Р-91). Без строк состава, где нет ни продукта, ни количества:
+ * отдел у пустой строки стоит всегда, и нажатое «+ продукт» сошло бы за
+ * правку. Нетронутая «Заготовка» — не рецепт (Р-39).
+ */
+export function dishAsWritten(input: DishInput): DishInput {
+  const rows = input.notAtHome
+    ? []
+    : input.ingredients
+        .map((row) => {
+          const amount = numberAsWritten(row.amount)
+          // Без количества единица не пишется — как в `readIngredientRows`.
+          return { ...row, product: cleanName(row.product), amount, unit: amount === '' ? ('' as const) : row.unit }
+        })
+        .filter((row) => row.product !== '' || row.amount !== '')
+  return {
+    ...input,
+    name: cleanName(input.name),
+    portionGrams: numberAsWritten(input.portionGrams),
+    kcal100: numberAsWritten(input.kcal100),
+    kcalPortion: numberAsWritten(input.kcalPortion),
+    recipe: cleanRecipe(input.recipe) ?? '',
+    ingredients: rows,
+  }
+}
+
 /**
  * Правка блюда поверх записи из базы (Р-86) или причина отказа. Писать
  * нечего — возвращается то же самое `dish`, а не копия.
