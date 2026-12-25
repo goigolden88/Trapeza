@@ -4821,10 +4821,15 @@ async function seed(...sets) {
 
   const file = join(profile, 'seed.json')
   writeFileSync(file, JSON.stringify({ schemaVersion: 2, exportedAt: at, data }))
+  // Части стартуют разом, и машина в эту минуту занята: тап раньше, чем экран
+  // прочёл, что свёрнуто, пропадает — блок разворачивается, пока поле не появится.
+  const field = 'input[type=file][accept*="text/plain"]'
+  const shown = `document.querySelector(${JSON.stringify(field)}) !== null`
   await go('/settings')
-  await unfold('Экспорт и импорт')
+  for (let i = 0; i < 20 && !(await run(shown)); i++) await unfold('Экспорт и импорт')
+  await waitFor(shown, 'начало части: поле копии')
   const { root } = await send('DOM.getDocument')
-  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file][accept*="text/plain"]' })
+  const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: field })
   await send('DOM.setFileInputFiles', { nodeId, files: [file] })
   await waitFor(`document.querySelector('#root').innerText.includes('Загружено записей: ${count}')`, 'начало части: копия загружена')
 
