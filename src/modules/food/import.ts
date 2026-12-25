@@ -1,5 +1,5 @@
 /**
- * Разделы импорта еды (02-Архитектура, «Импорт записей»; Р-03, Р-09):
+ * Разделы импорта еды (02-Хранение, «Импорт записей»; Р-03, Р-09):
  * `categories`, `dishes`, `intake`.
  *
  * Чистые функции: сырой раздел и то, что уже есть в базе, на входе, записи
@@ -389,7 +389,7 @@ export function fillDish(dish: Dish, fields: DishFields): Dish | null {
   return filled.length > 0 ? next : null
 }
 
-/** Естественный ключ записи (02-Архитектура): дата, приём, блюдо. */
+/** Естественный ключ записи (02-Хранение): дата, приём, блюдо. */
 function intakeKey(date: string, meal: Meal, dishId: string): string {
   return `${date}|${meal}|${dishId}`
 }

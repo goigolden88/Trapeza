@@ -41,7 +41,7 @@ export const config: AppConfig<StoreRecord> = {
     skips: [],
   },
 
-  // 02-Архитектура, «Раскладка данных в репозитории».
+  // 02-Хранение, «Раскладка данных в репозитории».
   places: {
     categories: { split: 'none', path: 'categories.json' },
     dishes: { split: 'none', path: 'dishes.json' },

@@ -14,7 +14,7 @@ function record(fields: Partial<Intake> = {}): Intake {
   return { id: 'i1', updatedAt: at, date: '2026-02-03', meal: 'lunch', dishId: 'dish:x', ...fields }
 }
 
-describe('калорийность записи — 02-Архитектура', () => {
+describe('калорийность записи — 02-Правила-модели', () => {
   it('ккал порции: kcalPortion главнее, иначе порция × ккал на 100 г', () => {
     expect(portionKcal(dish({ kcalPortion: 80, portionGrams: 300, kcal100: 50 }))).toBe(80)
     expect(portionKcal(dish({ portionGrams: 300, kcal100: 50 }))).toBe(150)
