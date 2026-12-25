@@ -6,6 +6,8 @@ import {
   assumedText,
   basisText,
   BIG_FROM,
+  editBought,
+  editKeys,
   EMPTY_TEXT,
   fewText,
   groupTitle,
@@ -14,6 +16,7 @@ import {
   lineAmount,
   lineKey,
   lineQuantity,
+  missingDishText,
   missingText,
   notAtHomeText,
   pastTripText,
@@ -215,6 +218,21 @@ describe('расчёт', () => {
     expect(notAtHomeText(1)).toBe('1 блюдо не готовится дома — не в списке')
     expect(notAtHomeText(4)).toBe('4 блюда не готовятся дома — не в списке')
     expect(missingText(7)).toBe('7 блюд без состава — не в списке')
+  })
+
+  it('без состава и в архиве — в списке с признаком; слитое в архивное — тоже (Р-92)', () => {
+    const tea = dish('Чай')
+    const cake = dish('Торт', undefined, { archived: true })
+    const pie = dish('Пирог', undefined, { deleted: true, movedTo: cake.id })
+    const back = dish('Кефир', undefined, { archived: false })
+    const intake = [eat('2026-11-16', tea.id), eat('2026-11-17', pie.id), eat('2026-11-18', back.id)]
+    const { missing } = shoppingList(intake, mapOf([tea, cake, pie, back]), TODAY)
+    expect(missing).toEqual([
+      { id: back.id, name: 'Кефир' },
+      { id: cake.id, name: 'Торт', archived: true },
+      { id: tea.id, name: 'Чай' },
+    ])
+    expect(missing.map(missingDishText)).toEqual(['Кефир', 'Торт (в архиве)', 'Чай'])
   })
 
   it('граммы без веса порции — в счёте и с названием; с весом, без состава, «[]», вне окна и удалённые — нет', () => {
@@ -564,6 +582,32 @@ describe('тексты', () => {
     expect(readKeys(['соль', 1, null, 'масло'])).toEqual(['соль', 'масло'])
     expect(readKeys(undefined)).toEqual([])
     expect(readKeys('соль')).toEqual([])
+  })
+})
+
+describe('правка отметок поверх свежих — Р-92', () => {
+  it('добавить, снять — чужое цело; пусто; менять нечего — список тот же', () => {
+    const keys = ['соль', 'масло']
+    expect(editKeys(keys, 'рис', true)).toEqual(['соль', 'масло', 'рис'])
+    expect(editKeys(keys, 'соль', false)).toEqual(['масло'])
+    expect(editKeys([], 'рис', true)).toEqual(['рис'])
+    expect(editKeys([], 'рис', false)).toEqual([])
+    expect(editKeys(keys, 'соль', true)).toBe(keys)
+    expect(editKeys(keys, 'рис', false)).toBe(keys)
+    expect(keys).toEqual(['соль', 'масло'])
+  })
+
+  it('«куплено»: отметка другого окна остаётся, «всегда дома» не трогается', () => {
+    const now = { home: ['соль'], bought: ['молоко|ml'], day: TODAY }
+    expect(editBought(now, 'хлеб|g', true, TODAY)).toEqual({ ...now, bought: ['молоко|ml', 'хлеб|g'] })
+    expect(editBought({ ...now, bought: ['молоко|ml', 'хлеб|g'] }, 'хлеб|g', false, TODAY)).toEqual(now)
+  })
+
+  it('новая отметка забывает прежний поход и ставит день; снятая дня не меняет', () => {
+    const past = { home: [], bought: ['молоко|ml'], day: '2026-12-10' }
+    expect(editBought(past, 'хлеб|g', true, TODAY)).toEqual({ home: [], bought: ['хлеб|g'], day: TODAY })
+    const yesterday = { home: [], bought: ['молоко|ml', 'хлеб|g'], day: '2026-12-17' }
+    expect(editBought(yesterday, 'хлеб|g', false, TODAY)).toEqual({ ...yesterday, bought: ['молоко|ml'] })
   })
 })
 

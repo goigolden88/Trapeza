@@ -1815,6 +1815,143 @@ async function editScenario() {
   await sleep(1000)
 }
 
+/**
+ * Отметки «Покупок» — поверх свежих, архивное без состава названо (Р-92). Второе
+ * окно — запись в `settings` мимо экрана. Капуста и картофель — из щей 10 марта,
+ * без состава в окне — кисель и торт: они и уходят в архив.
+ */
+async function marksScenario() {
+  const today = await daysAgo(0)
+  /** Настройка базы — как её оставило бы соседнее окно. */
+  const put = (key, value) => inBase('trapeza', 'settings', `store.put(${JSON.stringify({ key, value })})`)
+  const inSettings = (key) => run(`new Promise((done, fail) => {
+    const opening = indexedDB.open('trapeza')
+    opening.onerror = () => fail(opening.error)
+    opening.onsuccess = () => {
+      const row = opening.result.transaction('settings').objectStore('settings').get(${JSON.stringify(key)})
+      row.onsuccess = () => { opening.result.close(); done(row.result?.value ?? null) }
+    }
+  })`)
+  const bought = async () => (await inSettings('shoppingBought'))?.slice().sort().join()
+  const item = (name) => `[...document.querySelectorAll('.shop-item')]
+    .find((el) => el.querySelector('.shop-item__text')?.firstChild?.textContent === ${JSON.stringify(name)})`
+  const done = () => run(`[...document.querySelectorAll('.shop-item--done .shop-item__text')].map((el) => el.firstChild.textContent).sort().join()`)
+  const tick = async (...names) => {
+    await act(names.map((name) => `;${item(name)}?.querySelector('.check-btn')?.click()`).join('\n'))
+    await sleep(500)
+  }
+  const focus = async () => {
+    await run(`window.dispatchEvent(new Event('focus'))`)
+    await sleep(500)
+  }
+
+  // ─ Капусту отметили в соседнем окне, картофель — здесь.
+  await go('/shopping')
+  await waitFor(`${item('Капуста')} !== undefined && ${item('Картофель')} !== undefined`, 'капуста и картофель в «Покупках»')
+  await put('shoppingBought', ['капуста|g'])
+  await put('shoppingBoughtDay', today)
+  const before = await done()
+  await tick('Картофель')
+  const both = await bought()
+  await focus()
+  const seen = await done()
+  check(
+    'отмеченное в соседнем окне не стёрто отметкой здесь: в базе оба, после возврата в окно на экране оба — Р-92',
+    before === '' && both === 'капуста|g,картофель|pcs' && seen === 'Капуста,Картофель',
+    JSON.stringify({ before, both, seen }),
+  )
+
+  // ─ Соседнее окно сняло картофель и убрало соль «всегда дома»; здесь — только вернулись.
+  await put('shoppingBought', ['капуста|g'])
+  await put('shoppingHome', ['соль'])
+  await focus()
+  const synced = await done()
+  await act(`${item('Картофель')}?.querySelector('.shop-item__home')?.click()`)
+  await sleep(500)
+  const home = (await inSettings('shoppingHome'))?.join()
+  await put('shoppingHome', [])
+  await focus()
+  check(
+    'возврат в окно показывает снятое в соседнем; «всегда дома» — тоже поверх свежего — Р-92',
+    synced === 'Капуста' && home === 'соль,картофель' && (await run(`${item('Картофель')} !== undefined`)),
+    JSON.stringify({ synced, home }),
+  )
+
+  // ─ «Новый список» очищает и отмеченное в соседнем окне; два тапа подряд друг друга не стирают.
+  await put('shoppingBought', ['капуста|g', 'картофель|pcs'])
+  await act(`byText('button', 'Новый список')?.click()`)
+  await sleep(500)
+  const cleared = await bought()
+  await tick('Капуста', 'Картофель')
+  const quick = await bought()
+  check(
+    '«Новый список» очищает лежащее сейчас; два тапа подряд — в базе оба — Р-92',
+    cleared === '' && quick === 'капуста|g,картофель|pcs' && (await done()) === 'Капуста,Картофель',
+    JSON.stringify({ cleared, quick }),
+  )
+
+  // ─ Не записалось: строка ошибки, на экране — то, что в базе.
+  await run(`(() => {
+    window.__put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'settings') throw new Error('место кончилось')
+      return window.__put.apply(this, args)
+    }
+  })()`)
+  await tick('Капуста')
+  const failed = { error: await run(`document.querySelector('.error')?.textContent.trim() ?? ''`), done: await done(), base: await bought() }
+  await run(`(() => { IDBObjectStore.prototype.put = window.__put })()`)
+  await tick('Капуста')
+  const later = { error: await run(`document.querySelector('.error')?.textContent.trim() ?? ''`), done: await done() }
+  check(
+    'отметка не записалась — ошибка на экране, а отмечено то, что лежит в базе; следующий тап проходит — Р-92',
+    failed.error !== '' &&
+      failed.done === 'Капуста,Картофель' &&
+      failed.base === 'капуста|g,картофель|pcs' &&
+      later.error === '' &&
+      later.done === 'Картофель',
+    JSON.stringify({ failed, later }),
+  )
+  await act(`byText('button', 'Новый список')?.click()`)
+  await sleep(500)
+
+  // ─ Блюда без состава: одно в архиве — пометка и ссылка, оба — ссылки нет.
+  const archive = async (name) => {
+    await go(`/dishes?q=${encodeURIComponent(name)}`)
+    await waitFor(`${rowOf(name)} !== undefined`, `${name} на «Блюдах»`)
+    await act(`${rowOf(name)}?.querySelector('.cat__name').click()`)
+    await sleep(500)
+    await act(`[...(${rowOf(name)}?.querySelectorAll('button') ?? [])].find((el) => el.textContent.trim() === 'В архив')?.click()`)
+    await sleep(800)
+  }
+  const missing = async () => {
+    await go('/shopping')
+    await waitFor(`document.querySelector('.shop__basis') !== null`, 'основание «Как обычно»')
+    await unfold(await run(`[...document.querySelectorAll('.fold__btn')].map((el) => el.textContent.trim()).find((text) => text.includes('без состава')) ?? ''`))
+    return run(`({
+      dishes: [...document.querySelectorAll('.shop__missing .shop__dish')].map((el) => el.textContent.trim()),
+      link: [...document.querySelectorAll('.shop__fill')].some((el) => el.textContent.trim() === 'Заполнить все с ИИ'),
+      note: document.querySelector('#root').innerText.includes('Блюда из архива ИИ не спрашивает'),
+    })`)
+  }
+  const none = await missing()
+  await archive('Торт')
+  const one = await missing()
+  const fit = await atWidths([320, 360, 768], fitOf('.shop__missing a, .shop__fill, .shop__basis'))
+  await archive('Кисель')
+  const all = await missing()
+  const same = (state, dishes, link, note) =>
+    JSON.stringify(state) === JSON.stringify({ dishes, link, note })
+  check(
+    'без состава и в архиве — пометка и строка, что ИИ не спрашивает; одни архивные — «Заполнить все с ИИ» нет — Р-92',
+    same(none, ['Кисель', 'Торт'], true, false) &&
+      same(one, ['Кисель', 'Торт (в архиве)'], true, true) &&
+      same(all, ['Кисель (в архиве)', 'Торт (в архиве)'], false, true) &&
+      fit.every(({ seen: each }) => fits(each)),
+    JSON.stringify({ none, one, all, fit }),
+  )
+}
+
 /** Открыт ли вопрос «Набранное не сохранено» (Я-64 «FamilyCore»). */
 const leaveAsked = () => run(`document.querySelector('dialog.leave[open]') !== null`)
 
@@ -5503,8 +5640,8 @@ const PARTS = {
   week: [seedSynced, weekScenario, feedScenario, markdownScenario, helpScenario, tapsScenario],
   // «Не было» — на дне, который заполнил «Как обычно?».
   repeat: [seedWeeks, repeatScenario, skipScenario],
-  // Правке нужна категория, которую завело удаление.
-  dishes: [seedHabits, removeScenario, editScenario],
+  // Правке нужна категория, которую завело удаление. Отметки — последними: кисель и торт уходят в архив.
+  dishes: [seedHabits, removeScenario, editScenario, marksScenario],
   // Самый долгий, один на часть: все формы, «Назад» и вкладки.
   leave: [seedForms, leaveScenario],
   place: [seedHabits, clearScenario, placeScenario],

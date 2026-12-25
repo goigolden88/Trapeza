@@ -108,8 +108,11 @@ export type ShoppingLine = {
 
 export type ShoppingGroup = { aisle: Aisle; lines: ShoppingLine[] }
 
-/** Блюдо окна, в котором чего-то не хватает — состава или веса порции: на «Блюда» — по названию. */
-export type MissingDish = { id: string; name: string }
+/**
+ * Блюдо окна, в котором чего-то не хватает — состава или веса порции: на «Блюда» —
+ * по названию. `archived` — блюдо без состава в архиве: ИИ о нём не спрашивает (Р-79, Р-92).
+ */
+export type MissingDish = { id: string; name: string; archived?: true }
 
 /** Записи в граммах у блюд без веса порции — посчитаны одной порцией (Р-18): сколько их и чьи. */
 export type AssumedRecords = { records: number; dishes: MissingDish[] }
@@ -154,9 +157,9 @@ function mostFrequent<T>(counts: ReadonlyMap<T, number>, tie: (a: T, b: T) => nu
 
 const byName = (a: string, b: string) => a.localeCompare(b, 'ru')
 
-/** Блюда «id → название» — списком по названию. */
-const dishRows = (names: ReadonlyMap<string, string>): MissingDish[] =>
-  [...names].map(([id, name]) => ({ id, name })).sort((a, b) => byName(a.name, b.name))
+/** Блюда по id — списком по названию. */
+const dishRows = (dishes: ReadonlyMap<string, MissingDish>): MissingDish[] =>
+  [...dishes.values()].sort((a, b) => byName(a.name, b.name))
 
 /** С заглавной ли: в списке «Укроп» читается лучше, чем «укроп». */
 const capital = (text: string) => (text !== text.toLocaleLowerCase('ru') && text[0] === text[0]?.toLocaleUpperCase('ru') ? 1 : 0)
@@ -262,8 +265,8 @@ export function shoppingList(
   const days = new Set<DateStr>()
   const basket = emptyBasket()
   const notAtHome = new Set<string>()
-  const missing = new Map<string, string>()
-  const assumedDishes = new Map<string, string>()
+  const missing = new Map<string, MissingDish>()
+  const assumedDishes = new Map<string, MissingDish>()
   let assumedRecords = 0
 
   for (const record of intake) {
@@ -271,11 +274,11 @@ export function shoppingList(
     days.add(record.date)
     const dish = liveDish(dishes, record.dishId)
     if (!dish) {
-      missing.set(record.dishId, record.dishId)
+      missing.set(record.dishId, { id: record.dishId, name: record.dishId })
       continue
     }
     if (dish.ingredients === undefined) {
-      missing.set(dish.id, dish.name)
+      missing.set(dish.id, { id: dish.id, name: dish.name, ...(dish.archived ? { archived: true } : {}) })
       continue
     }
     if (dish.ingredients.length === 0) {
@@ -285,7 +288,7 @@ export function shoppingList(
     const { portions, assumed } = recordPortions(record, dish)
     if (assumed) {
       assumedRecords += 1
-      assumedDishes.set(dish.id, dish.name)
+      assumedDishes.set(dish.id, { id: dish.id, name: dish.name })
     }
     addPortions(basket, dish, portions)
   }
@@ -464,6 +467,15 @@ export function missingText(count: number): string {
   return `${count} ${plural(count, FORMS.dish)} без состава — не в списке`
 }
 
+/** Строка списка без состава: «Торт», архивное — «Торт (в архиве)», как у категорий. */
+export function missingDishText({ name, archived }: MissingDish): string {
+  return archived ? `${name} (в архиве)` : name
+}
+
+/** Под «Заполнить все с ИИ», когда в списке есть архивные (Р-92): в архиве формы нет, она — после «Вернуть». */
+export const ARCHIVED_MISSING_TEXT =
+  'Блюда из архива ИИ не спрашивает — их состав вписывают руками: тап по названию, «Вернуть» и форма блюда.'
+
 /** «3 записи в граммах без веса порции — посчитаны одной порцией» (Р-18). */
 export function assumedText(count: number): string {
   const counted = plural(count, ['посчитана', 'посчитаны', 'посчитаны'])
@@ -519,6 +531,12 @@ export function readKeys(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : []
 }
 
+/** Список ключей с одной правкой: `key` есть или нет, остальные целы. Менять нечего — тот же список. */
+export function editKeys(keys: string[], key: string, on: boolean): string[] {
+  if (keys.includes(key) === on) return keys
+  return on ? [...keys, key] : keys.filter((each) => each !== key)
+}
+
 // ─── Поход (Р-89) ──────────────────────────────────────────────────────────
 
 /** День из настройки устройства; нет его или не день — null. */
@@ -533,6 +551,18 @@ export function readDay(value: unknown): DateStr | null {
  */
 export function sameTrip(day: DateStr | null, today: DateStr): boolean {
   return day !== null && day >= addDays(today, -1)
+}
+
+/** Отметки, как они лежат в настройках устройства. */
+export type StoredMarks = { home: string[]; bought: string[]; day: DateStr | null }
+
+/**
+ * «Куплено» у одного продукта — поверх того, что лежит сейчас (Р-92). Новая
+ * отметка — сегодняшним днём и забывает прежний поход (Р-89); снятая дня не меняет.
+ */
+export function editBought(marks: StoredMarks, key: string, on: boolean, today: DateStr): StoredMarks {
+  if (!on) return { ...marks, bought: editKeys(marks.bought, key, false) }
+  return { ...marks, bought: editKeys(sameTrip(marks.day, today) ? marks.bought : [], key, true), day: today }
 }
 
 /** «Отмеченное 14 декабря снято — это новый поход»; дня нет — без даты. */
