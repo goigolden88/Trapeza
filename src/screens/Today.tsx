@@ -364,7 +364,7 @@ function Day({
           meal={meal}
           day={day}
           today={today}
-          current={meal === current}
+          current={day === today && meal === current}
           open={meal === open}
           onToggle={() => setChosen(meal === open ? null : meal)}
           records={meals[meal]}
