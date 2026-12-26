@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Category, Dish, Intake } from '../../app/model.ts'
-import { FREQUENT_MAX, frequentDishes, LOOSE_NAME, newDishOffer, pickSections, searchSections, sectionsSize } from './picker.ts'
+import { FREQUENT_MAX, frequentDishes, LOOSE_NAME, namesNewDish, newDishOffer, pickSections, searchSections, sectionsSize } from './picker.ts'
 
 const at = '2026-09-16T10:00:00.000Z'
 
@@ -127,6 +127,25 @@ describe('разделы по категориям — Р-26', () => {
     expect(searchSections(sections, 'щ').map((section) => section.name)).toEqual(['Супы'])
     expect(searchSections(sections, '')).toEqual(sections)
     expect(searchSections(sections, 'нет такого')).toEqual([])
+  })
+})
+
+describe('название нового блюда или поиск — Р-95', () => {
+  const sections = pickSections([dish('Борщ', 'Супы'), dish('Рис с овощами')], [category('Супы', 0)], [], 'lunch', '2026-03-12')
+
+  it.each([
+    ['бор', false, 'нашёлся борщ — поиск'],
+    ['Борщ', false, 'точное название — тоже поиск'],
+    ['Рис', false, 'нашёлся «Рис с овощами» — поиск, хоть «Завести „Рис“» и предложено'],
+    ['кутья', true, 'не нашлось ничего — новое блюдо'],
+    ['', false, 'пусто'],
+    ['   ', false, 'одни пробелы'],
+  ])('«%s» — %s: %s', (query, expected) => {
+    expect(namesNewDish(query, sections)).toBe(expected)
+  })
+
+  it('блюд ещё нет — любое название новое', () => {
+    expect(namesNewDish('Борщ', [])).toBe(true)
   })
 })
 

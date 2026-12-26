@@ -196,6 +196,24 @@ describe('история нормы — Р-13, Р-24', () => {
     expect(early.since).toBe('2025-01-01')
   })
 
+  describe('запись с опечаткой в годе — Р-95', () => {
+    const typo = indexDays([...intake, eaten('0202-12-01', 'Торт')], dishes)
+
+    it.each([{ maxDays: 4 }, { minDays: 5 }, { minDays: 2, maxDays: 4 }])(
+      '%o: недели в счёт и «выполнена в N» — те же, что без неё; её неделя — среди неясных, как любая с одним днём',
+      (rules) => {
+        const clean = normHistory(norm(rules), index, today, today)
+        expect(clean.weeks.length).toBeGreaterThan(0)
+        expect(normHistory(norm(rules), typo, today, today)).toEqual({ ...clean, open: clean.open + 1 })
+      },
+    )
+
+    it('у нормы с `since` история та же целиком', () => {
+      const since = norm({ maxDays: 4, since: MON })
+      expect(normHistory(since, typo, today, today)).toEqual(normHistory(since, index, today, today))
+    })
+  })
+
   it('записей нет — истории нет', () => {
     expect(normHistory(norm({ maxDays: 4 }), indexDays([], dishes), today, today)).toEqual({
       since: null,

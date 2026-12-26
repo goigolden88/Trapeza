@@ -2513,7 +2513,7 @@ async function midnightScenario() {
     `${JSON.stringify([...skipping, skipLeft])}; отметка ${skip?.date} ${skip?.meal}`,
   )
 
-  // ─ Новое блюдо в поиске приёма; найденное и записанное день не держит.
+  // ─ Новое блюдо в поиске приёма; нашлось хоть одно блюдо — это поиск, день он не держит (Р-95).
   const query = () => run(`document.querySelector('.meal__pick .search')?.value ?? null`)
   const search = async (text) => {
     await act(`set(document.querySelector('.meal__pick .search'), ${JSON.stringify(text)})`)
@@ -2528,6 +2528,17 @@ async function midnightScenario() {
   const namedLeft = await shown('day')
   const [dish] = await lying('dishes', (each) => each.name === 'Кутья прогона')
   const [firstEaten] = await lying('intake', (each) => each.dishId === dish?.id)
+  check(
+    'полночь при названии нового блюда: на месте; завели — запись во вчерашнем ужине, экран на новом — Р-94',
+    isHeld(naming[0], day) && naming[1] === 'Кутья прогона' && firstEaten?.date === day && firstEaten?.meal === 'dinner' && isNow(namedLeft, next),
+    `${JSON.stringify([...naming, namedLeft])}; запись ${firstEaten?.date} ${firstEaten?.meal}`,
+  )
+
+  await evening('/')
+  await search('комп')
+  const typed = [await query(), await run(`document.querySelectorAll('.meal__pick .pick__found .chip').length`)]
+  await midnight()
+  const searching = await shown('day')
   await evening('/')
   await search('комп')
   await act(`document.querySelector('.meal__pick .pick__found .chip')?.click()`)
@@ -2536,10 +2547,9 @@ async function midnightScenario() {
   await midnight()
   const found = await shown('day')
   check(
-    'полночь при названии нового блюда: на месте; завели — запись во вчерашнем ужине, экран на новом; поиск, которым уже записали, день не держит — Р-94',
-    isHeld(naming[0], day) && naming[1] === 'Кутья прогона' && firstEaten?.date === day && firstEaten?.meal === 'dinner' && isNow(namedLeft, next) &&
-      leftover === 'комп' && isNow(found, next),
-    `${JSON.stringify([...naming, namedLeft])}; запись ${firstEaten?.date} ${firstEaten?.meal}; поиск «${leftover}» ${JSON.stringify(found)}`,
+    'полночь при поиске «комп»: нашёлся компот — новый день сразу, и когда ничего не нажато, и когда уже записали — Р-95',
+    typed[0] === 'комп' && typed[1] > 0 && isNow(searching, next) && leftover === 'комп' && isNow(found, next),
+    `«${typed[0]}», найдено ${typed[1]}; ${JSON.stringify(searching)}; после записи «${leftover}» ${JSON.stringify(found)}`,
   )
 
   // ─ «Неделя» в ночь на понедельник: ничего не набрано — новая сразу.
@@ -4593,6 +4603,15 @@ async function helpScenario() {
   )
 }
 
+/** Скачанный markdown: имя и текст; файла нет — пусто. */
+const mdFile = () => {
+  const name = readdirSync(profile).find((each) => /^trapeza-\d{4}-\d{2}-\d{2}\.md$/.test(each))
+  return { name, text: name ? readFileSync(join(profile, name), 'utf8') : '' }
+}
+const clearMd = () => {
+  for (const name of readdirSync(profile)) if (/^trapeza-.*\.md$/.test(name)) rmSync(join(profile, name))
+}
+
 /**
  * Markdown (Этап 5, Р-34): файлом из «Настроек» — шапка «Трапезы», раздел
  * еды по месяцам, дням и приёмам; период на выбор называется в шапке и
@@ -4600,15 +4619,7 @@ async function helpScenario() {
  * `weekScenario`: 21 февраля, суббота, в обеде Торт ×2 и Кисель.
  */
 async function markdownScenario() {
-  const mdFile = () => {
-    const name = readdirSync(profile).find((each) => /^trapeza-\d{4}-\d{2}-\d{2}\.md$/.test(each))
-    return { name, text: name ? readFileSync(join(profile, name), 'utf8') : '' }
-  }
-  const clear = () => {
-    for (const name of readdirSync(profile)) if (/^trapeza-.*\.md$/.test(name)) rmSync(join(profile, name))
-  }
-
-  clear()
+  clearMd()
   await go('/settings')
   await unfold('Экспорт и импорт')
   await unfold('Markdown для чтения')
@@ -4634,7 +4645,7 @@ async function markdownScenario() {
     all.name ? `${all.name}; ${all.text.length} знаков; «${lines[at] ?? ''}» / «${lines[at + 1] ?? ''}»; чипов ${chipsShown}` : 'файла нет',
   )
 
-  clear()
+  clearMd()
   await act(`
     const field = document.querySelector('select[name=md-period]');
     set(field, 'm:2026-03');
@@ -4652,6 +4663,63 @@ async function markdownScenario() {
       !march.text.includes('Сентябрь'),
     march.name ? `${march.name}; ${march.text.length} знаков` : 'файла нет',
   )
+}
+
+/**
+ * Запись с опечаткой в годе (Р-95): 1 декабря 0202. «Неделя» и «Месяц»
+ * открываются, выгрузка «За всё время» готова сразу и пустых недель не
+ * перечисляет, запись удаляется со своего дня. Блюдо — от `weekScenario`.
+ */
+async function typoYearScenario() {
+  const typo = eaten('TYPO', '0202-12-01', 'lunch', 'кисель', { updatedAt: new Date().toISOString() })
+  await inBase('trapeza', 'intake', `store.put(${JSON.stringify(typo)})`)
+  await go('/')
+  await reload()
+
+  await go('/week')
+  await unfold('Нормы')
+  const week = await screen()
+  await go(`/week?m=${localMonth()}`)
+  const month = await screen()
+  check(
+    'запись 0202 года в базе: «Неделя» с историей нормы и «Месяц» открыты — Р-95',
+    has(week, 'Учёт в ') && has(week, 'Сладкое') && has(month, 'Учёт в '),
+    `${line(week, 'Учёт в ')}; ${line(week, 'Сладкое')}; ${line(month, 'Учёт в ')}`,
+  )
+
+  clearMd()
+  await go('/settings')
+  await unfold('Экспорт и импорт')
+  await unfold('Markdown для чтения')
+  const periods = await run(`[...document.querySelectorAll('select[name=md-period] option')].map((el) => el.value)`)
+  await act(`byText('button', 'Сохранить markdown')?.click()`)
+  await sleep(1500)
+  const all = mdFile()
+  const rows = all.text.split('\n').filter((each) => each.startsWith('| '))
+  const gap = rows.find((each) => each.startsWith('| 6 декабря 0202 – ')) ?? ''
+  check(
+    'выгрузка «За всё время» с 0202 годом — сразу; пустые недели одной строкой; в периодах — только месяцы с записями — Р-95',
+    /, \d+ недел[ияь] \| записей нет \|/.test(gap) &&
+      rows.length < 100 &&
+      all.text.includes('\n### Декабрь 0202\n') &&
+      periods.includes('y:0202') &&
+      periods.includes('m:0202-12') &&
+      periods.length < 20,
+    all.name ? `${all.text.length} знаков, строк ${rows.length}; «${gap}»; периодов ${periods.length}` : 'файла нет',
+  )
+  clearMd()
+
+  await go(`/?day=${typo.date}`)
+  const day = await screen()
+  await editRecord('Кисель')
+  await pressButton('Удалить')
+  const [lying] = (await baseRows('intake')).filter((each) => each.id === typo.id)
+  check(
+    'запись 0202 года удаляется со своего дня — Р-95',
+    has(day, '1 декабря 0202') && lying?.deleted === true,
+    `${line(day, '0202')}; удалена: ${lying?.deleted}`,
+  )
+  await go('/')
 }
 
 /**
@@ -6212,7 +6280,7 @@ const PARTS = {
   base: [listen, scenario],
   sync: [seedFood, syncScenario, offlineScenario],
   // Лента и markdown читают записи, которые приносит «Неделя».
-  week: [seedSynced, weekScenario, feedScenario, markdownScenario, helpScenario, tapsScenario, normWindowsScenario],
+  week: [seedSynced, weekScenario, feedScenario, markdownScenario, typoYearScenario, helpScenario, tapsScenario, normWindowsScenario],
   // «Не было» — на дне, который заполнил «Как обычно?».
   repeat: [seedWeeks, repeatScenario, skipScenario],
   // Правке нужна категория, которую завело удаление. Отметки — последними: кисель и торт уходят в архив.

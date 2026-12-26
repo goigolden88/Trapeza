@@ -182,30 +182,76 @@ export type MarkdownData = {
   readonly [S in 'intake' | 'dishes' | 'categories' | 'norms' | 'meals' | 'skips']: readonly StoreRecord[S][]
 }
 
-/** Сколько последних недель в таблице, даже если период короче: за «7 дней» сравнивать не с чем (Р-83). */
+/**
+ * Сколько последних недель в таблице, даже если период короче: за «7 дней»
+ * сравнивать не с чем (Р-83). Столько же пустых недель подряд — ещё строками,
+ * больше — одной (Р-95).
+ */
 export const COMPARE_WEEKS = 8
 
+/** Строка таблицы: неделя с записями (`empty` — ноль) или столько пустых недель подряд. */
+type ComparedRow = { span: Period; empty: number }
+
 /**
- * Понедельники недель таблицы: все, что задел период, но не меньше
- * `COMPARE_WEEKS` последних до его конца. Не раньше недели первой записи
- * и не позже идущей. Записей нет — пусто.
+ * Строки таблицы: все недели, что задел период, но не меньше `COMPARE_WEEKS`
+ * последних до его конца. Не раньше недели первой записи и не позже идущей.
+ * Записей нет — пусто. `logged` — понедельники недель с записями по порядку:
+ * по пустым не ходят, их считают (Р-95).
  */
-function comparedWeeks(first: DateStr | null, period: Period | null, today: DateStr): DateStr[] {
-  if (first === null) return []
+function comparedWeeks(logged: readonly DateStr[], period: Period | null, today: DateStr): ComparedRow[] {
+  const first = logged[0]
+  if (first === undefined) return []
   const last = weekStart(period !== null && period.to < today ? period.to : today)
   const recent = addDays(last, -7 * (COMPARE_WEEKS - 1))
   const wanted = period === null || weekStart(period.from) > recent ? recent : weekStart(period.from)
-  const start = period === null || wanted < weekStart(first) ? weekStart(first) : wanted
-  const weeks: DateStr[] = []
-  for (let monday = start; monday <= last; monday = addDays(monday, 7)) weeks.push(monday)
-  return weeks
+  const start = period === null || wanted < first ? first : wanted
+
+  const rows: ComparedRow[] = []
+  /** Пустые недели с `from` до понедельника `until`, не включая его. */
+  const skip = (from: DateStr, until: DateStr) => {
+    const empty = daysBetween(from, until) / 7
+    if (empty > COMPARE_WEEKS) rows.push({ span: { from, to: addDays(until, -1) }, empty })
+    else for (let week = 0; week < empty; week += 1) rows.push({ span: weekPeriod(addDays(from, 7 * week)), empty: 1 })
+  }
+  let next = start
+  for (const monday of logged) {
+    if (monday < start) continue
+    if (monday > last) break
+    skip(next, monday)
+    rows.push({ span: weekPeriod(monday), empty: 0 })
+    next = addDays(monday, 7)
+  }
+  skip(next, addDays(last, 7))
+  return rows
+}
+
+/** Живые записи по понедельникам их недель — один проход на всю таблицу. Кривая дата ни в одну не попадает. */
+function byWeek(intake: readonly Intake[]): Map<DateStr, Intake[]> {
+  const found = new Map<DateStr, Intake[]>()
+  for (const record of intake) {
+    if (record.deleted || !isDateStr(record.date)) continue
+    const monday = weekStart(record.date)
+    const list = found.get(monday)
+    if (list) list.push(record)
+    else found.set(monday, [record])
+  }
+  return found
+}
+
+/** «2–8 марта 2026», «…, идёт», «…, 12 недель», «…, 12 недель, последняя идёт». */
+function rowName({ span, empty }: ComparedRow, today: DateStr): string {
+  const going = span.to >= today
+  if (empty <= 1) return `${formatPeriod(span)}${going ? ', идёт' : ''}`
+  const count = `${formatNumber(empty)} ${plural(empty, ['неделя', 'недели', 'недель'])}`
+  return `${formatPeriod(span)}, ${count}${going ? ', последняя идёт' : ''}`
 }
 
 /**
  * Раздел «По неделям» (Р-83) — таблицей: дни учёта, ккал в день учёта, дни
  * в норме калорий и недельные нормы. Числа — тех же функций, что экран
  * «Неделя» и срез. Норма калорий не действовала ни в одной неделе — столбца
- * нет. Сравнивать нечего — пусто.
+ * нет. Сравнивать нечего — пусто. Каждая неделя считается по своим записям, а
+ * не полным проходом: у записи с годом 0202 недель до сегодня — десятки тысяч.
  */
 function weeksMarkdown(
   data: MarkdownData,
@@ -214,18 +260,22 @@ function weeksMarkdown(
   today: DateStr,
 ): string[] {
   const index = indexDays(data.intake, dishes)
-  const mondays = comparedWeeks(index.first, period, today)
-  const first = mondays[0]
-  const last = mondays[mondays.length - 1]
+  const compared = comparedWeeks(index.weeks, period, today)
+  const first = compared[0]
+  const last = compared[compared.length - 1]
   if (first === undefined || last === undefined) return []
 
   const judge = kcalJudge(data, dishes, today)
   const norms = activeNorms(data.norms)
-  const weeks = mondays.map((monday) => {
-    const week = weekSummary(data.intake, dishes, data.categories, monday, today)
-    return { monday, week, kcal: kcalSpan(judge, week.period, today) }
+  const records = byWeek(data.intake)
+  const weeks = compared.map((row) => {
+    const name = rowName(row, today)
+    if (row.empty > 0) return { name, logged: null }
+    const monday = row.span.from
+    const week = weekSummary(records.get(monday) ?? [], dishes, data.categories, monday, today)
+    return { name, logged: { monday, week, kcal: kcalSpan(judge, week.period, today) } }
   })
-  const withKcal = weeks.some(({ week, kcal }) => week.records > 0 && kcal !== null)
+  const withKcal = weeks.some(({ logged }) => logged !== null && logged.kcal !== null)
 
   const row = (cells: string[]) => `| ${cells.join(' | ')} |`
   const head = [
@@ -235,9 +285,9 @@ function weeksMarkdown(
     ...(withKcal ? ['Дни в норме калорий'] : []),
     ...norms.map((norm) => `${md(norm.name)}: ${normRuleText(norm)}`),
   ]
-  const rows = weeks.map(({ monday, week, kcal }) => {
-    const name = `${formatPeriod(week.period)}${week.period.to >= today ? ', идёт' : ''}`
-    if (week.records === 0) return [name, 'записей нет', ...head.slice(2).map(() => '—')]
+  const rows = weeks.map(({ name, logged }) => {
+    if (logged === null) return [name, 'записей нет', ...head.slice(2).map(() => '—')]
+    const { monday, week, kcal } = logged
     return [
       name,
       `${week.logged} из ${week.elapsed}`,
@@ -247,7 +297,7 @@ function weeksMarkdown(
     ]
   })
 
-  const wider = period !== null && (first < period.from || weekPeriod(last).to > period.to)
+  const wider = period !== null && (first.span.from < period.from || last.span.to > period.to)
   return [
     '### По неделям',
     '',

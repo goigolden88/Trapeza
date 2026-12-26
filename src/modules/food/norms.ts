@@ -38,8 +38,8 @@ export function activeNorms(norms: readonly Norm[]): Norm[] {
 export type DayIndex = {
   /** День → категории его записей. Есть ключ — день учёта, даже если категорий нет. */
   byDay: ReadonlyMap<DateStr, ReadonlySet<string>>
-  /** Самый ранний день учёта; записей нет — null. */
-  first: DateStr | null
+  /** Понедельники недель, где есть записи, старые первыми: по пустым не ходят (Р-95). */
+  weeks: readonly DateStr[]
 }
 
 /**
@@ -49,19 +49,19 @@ export type DayIndex = {
  */
 export function indexDays(intake: readonly Intake[], dishes: ReadonlyMap<string, Dish>): DayIndex {
   const byDay = new Map<DateStr, Set<string>>()
-  let first: DateStr | null = null
+  const weeks = new Set<DateStr>()
   for (const record of intake) {
     if (record.deleted || !isDateStr(record.date)) continue
     let categories = byDay.get(record.date)
     if (!categories) {
       categories = new Set()
       byDay.set(record.date, categories)
-      if (first === null || record.date < first) first = record.date
+      weeks.add(weekStart(record.date))
     }
     const categoryId = dishes.get(record.dishId)?.categoryId
     if (categoryId !== undefined) categories.add(categoryId)
   }
-  return { byDay, first }
+  return { byDay, weeks: [...weeks].sort() }
 }
 
 // ─── Итог недели ───────────────────────────────────────────────────────────
@@ -141,23 +141,19 @@ export function mondayFrom(day: DateStr): DateStr {
  * История нормы до недели дня `day` включительно (Р-24). В счёт —
  * закончившиеся недели, воскресенье которых раньше `today`, с понедельника
  * не раньше `since`, с ясным исходом. Неделя без единой записи — без учёта:
- * не в счёте и не среди неясных.
+ * не в счёте и не среди неясных, и обходить её незачем (Р-95).
  */
 export function normHistory(norm: Norm, index: DayIndex, day: DateStr, today: DateStr): NormHistory {
   const since = norm.since !== undefined && isDateStr(norm.since) ? norm.since : null
-  const empty: NormHistory = { since, weeks: [], kept: 0, open: 0, enough: false }
-  if (index.first === null) return empty
-
-  // Недели до первой записи пусты — начинать с них незачем.
-  const firstWeek = weekStart(index.first)
-  const start = since === null || mondayFrom(since) < firstWeek ? firstWeek : mondayFrom(since)
-  const last = weekPeriod(day).from
+  const start = since === null ? null : mondayFrom(since)
+  const last = weekStart(day)
   const weeks: WeekCheck[] = []
   let open = 0
-  for (let monday = start; monday <= last; monday = addDays(monday, 7)) {
+  for (const monday of index.weeks) {
+    if (start !== null && monday < start) continue
+    if (monday > last) break
     const check = checkWeek(norm, index, monday, today)
     if (check.week.to >= today) break
-    if (check.unknown === WEEK_DAYS) continue
     if (check.verdict === 'open') open += 1
     else weeks.push(check)
   }
