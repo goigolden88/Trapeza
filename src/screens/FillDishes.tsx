@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { db } from '../app/core.ts'
+import type { StoreRecord } from '../app/model.ts'
 import {
   chosenParts,
   FILL_PARTS,
@@ -13,7 +14,7 @@ import { FORMS } from '../modules/food/labels.ts'
 import type { Food } from '../modules/food/useFood.ts'
 import { fillPrompt, planFill } from '../registry.ts'
 import { plural, today } from '../shared/core/dates.ts'
-import { countsText, planTotal } from '../shared/core/importing.ts'
+import { countsText, planTotal, type ImportPlan } from '../shared/core/importing.ts'
 import { ImportRecords, ImportSummary } from '../shared/screens/ImportRecords.tsx'
 import { copyText } from '../shared/ui/deliver.ts'
 import { Fold } from '../shared/ui/Fold.tsx'
@@ -57,8 +58,8 @@ export function FillDishes({ data, start }: { data: Food['data']; start: FillPar
 
   // Блюдо изменилось после «Разобрать» — новый разбор (Р-86): сводка пишет блюда целиком, и старая стёрла
   // бы правку. Слушается сама база, а не `data`: та перечитывается позже, и «Загрузить» успели бы нажать.
-  // Свою же загрузку это не портит: она доводит начатое, а `onApplied` убирает и новую сводку. Свои
-  // категории не в счёт: здесь их пишет только загрузка, и писать ей ещё блюда.
+  // Свою же загрузку это не портит: она доводит начатое, а `applied` убирает и пересобранную сводку того же
+  // ответа. Свои категории не в счёт: здесь их пишет только загрузка, и писать ей ещё блюда.
   useEffect(
     () =>
       db.onChange(({ store, origin }) => {
@@ -90,6 +91,17 @@ export function FillDishes({ data, start }: { data: Food['data']; start: FillPar
         ? 'Скопировано — вставьте в беседу с ИИ, а его ответ — в поле ниже.'
         : 'Скопировать не вышло — откройте текст ниже и выделите его вручную.',
     )
+  }
+
+  /**
+   * Пока писалось, могли разобрать другой ответ: его и его сводку не трогаем. Тот ли это ответ, видно
+   * по тексту, а не по `round`: его сдвигает и сама загрузка.
+   */
+  function applied(plan: ImportPlan<StoreRecord>, of: string) {
+    setNote(`Дописано: ${countsText(plan.changed ?? [])}.`)
+    setSource((was) => (was?.text === of ? null : was))
+    setText((was) => (was === of ? '' : was))
+    setCopied('')
   }
 
   return (
@@ -162,12 +174,7 @@ export function FillDishes({ data, start }: { data: Food['data']; start: FillPar
                 key={source.round}
                 text={source.text}
                 planImport={planFill}
-                onApplied={(plan) => {
-                  setNote(`Дописано: ${countsText(plan.changed ?? [])}.`)
-                  setSource(null)
-                  setText('')
-                  setCopied('')
-                }}
+                onApplied={(plan) => applied(plan, source.text)}
                 // Сводка пересобирается и сама, когда меняются блюда: стала непустой — терять снова есть что.
                 onPlan={(plan) => setSpent(planTotal(plan) === 0 && plan.issues.length === 0 ? source.text : '')}
                 onCancel={() => {
