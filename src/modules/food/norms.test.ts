@@ -325,6 +325,15 @@ describe('форма нормы', () => {
     expect(problem({ since: today })).toBeNull()
   })
 
+  it('«С какого дня»: год раньше 2000 — похоже на опечатку, не записывается', () => {
+    const read = (since: string) => readNorm(input({ since }), categories, today)
+    expect(read('0202-05-01')).toEqual({
+      problem: '«С какого дня» — год 0202: похоже на опечатку, поправьте или сотрите',
+    })
+    expect(read('1999-12-31')).toHaveProperty('problem')
+    expect(read('2000-01-01')).toMatchObject({ changes: { since: '2000-01-01' } })
+  })
+
   it('правка снимает поля и не трогает незнакомые; новая — последней', () => {
     const old = { ...norm({ minDays: 1, maxDays: 4, since: MON }), extra: 'поле новой версии' } as Norm
     const changes = { name: 'Сладкое', categoryIds: ['cat:Сладости'], minDays: undefined, maxDays: 3, since: undefined }

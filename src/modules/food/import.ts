@@ -295,13 +295,15 @@ export function importDishes(
         read.category !== null && !category && !known.categoryId
           ? `категории «${read.category}» в справочнике нет — не записана`
           : null
+      // Свой рецепт у блюда есть — о пустом говорить нечего: его и так не тронули бы.
+      const lost = [strange, read.blankRecipe && !known.recipe ? BLANK_RECIPE : null].filter((each) => each !== null)
       const next = fillDish(known, { ...read.fields, categoryId: category?.id })
       if (!next) {
-        if (strange) issue(name, strange)
+        if (lost.length > 0) issue(name, lost.join('; '))
         else skipped += 1
         continue
       }
-      if (strange) note(strange)
+      lost.forEach(note)
       // Прочие заметки — про состав: не записан он — и сказать не о чем.
       if (next.ingredients !== known.ingredients) read.notes.forEach(note)
       const dish = { ...next, updatedAt: ctx.now }
@@ -324,6 +326,7 @@ export function importDishes(
       ...createDish(dishes, name, ctx.newId(), { ...read.fields, categoryId: category?.id }),
       updatedAt: ctx.now,
     }
+    if (read.blankRecipe) note(BLANK_RECIPE)
     read.notes.forEach(note)
     place(dishes, dish)
     newDishes.push(dish)
@@ -343,15 +346,25 @@ export function importDishes(
 }
 
 /** Поля блюда из записи файла. Категория — названием: чья она, решает раздел. */
-type FileFields = { fields: Omit<DishFields, 'categoryId'>; category: string | null; notes: string[] }
+type FileFields = {
+  fields: Omit<DishFields, 'categoryId'>
+  category: string | null
+  /** Вместо рецепта — пустая заготовка: «Порций:», «Время:». */
+  blankRecipe: boolean
+  notes: string[]
+}
+
+/** Молча пропустить нельзя: вышло бы «уже есть», а рецепта у блюда нет. */
+const BLANK_RECIPE = 'рецепт пришёл пустым — не записан'
 
 /** Поля записи или причина отказа. Пустая заготовка — не рецепт (`cleanRecipe`). */
 function readFields(record: Record<string, unknown>): FileFields | { problem: string } {
-  const found: FileFields = { fields: {}, category: null, notes: [] }
+  const found: FileFields = { fields: {}, category: null, blankRecipe: false, notes: [] }
   if (!absent(record.recipe)) {
     const text = textOf(record.recipe)
     if (!text) return { problem: `рецепт «${shown(record.recipe)}» — не текст` }
     found.fields.recipe = cleanRecipe(text)
+    found.blankRecipe = found.fields.recipe === undefined
   }
   // `[]` — не «нет поля», а «покупать нечего»: проверяется не `absent`.
   if (record.ingredients !== undefined && record.ingredients !== null) {

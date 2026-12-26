@@ -2339,6 +2339,274 @@ async function leaveScenario() {
 }
 
 /**
+ * Полночь ждёт набранного (Р-94): часы страницы переводятся за полночь, и экран
+ * узнаёт о новом дне, как после возврата из фона. «Сегодня» — правка записи,
+ * «Не было», шаблон дня, новое блюдо; «Неделя» — новая норма и правка нормы.
+ */
+async function midnightScenario() {
+  const DAY_LINE = 'Наступил новый день — экран перейдёт на него после записи.'
+  const WEEK_LINE = 'Началась новая неделя — экран перейдёт на неё после записи.'
+  const [day, next] = [await daysAgo(0), await daysAgo(-1)]
+  const toSunday = await run(`(7 - new Date().getDay()) % 7`)
+  const [week, nextWeek] = [await daysAgo(6 - toSunday), await daysAgo(-1 - toSunday)]
+
+  /** Часы страницы: день от настоящего сегодня и время. Страница узнаёт о них, как после возврата из фона. */
+  const clock = async (days, time) => {
+    const [hours, minutes] = time.split(':').map(Number)
+    await run(`(() => {
+      const Real = (window.__realDate ??= Date)
+      const at = new Real()
+      const shift = new Real(at.getFullYear(), at.getMonth(), at.getDate() + ${days}, ${hours}, ${minutes}).getTime() - at.getTime()
+      window.Date = class extends Real {
+        constructor(...args) {
+          if (args.length === 0) super(Real.now() + shift)
+          else super(...args)
+        }
+        static now() { return Real.now() + shift }
+      }
+      document.dispatchEvent(new Event('visibilitychange'))
+    })()`)
+    await sleep(700)
+  }
+  /** Экран заново, в 23:40 дня `days`: приём — по этим часам. */
+  const evening = async (hash, days = 0) => {
+    await clock(days, '23:40')
+    await go('/feed')
+    await go(hash)
+  }
+  const midnight = (days = 0) => clock(days + 1, '00:05')
+
+  /** Какой день или неделя на экране и как подписаны. */
+  const shown = (field) =>
+    run(`(() => {
+      const head = document.querySelector('.screen-head').innerText
+      return {
+        day: ${fieldNamed(field)}?.value,
+        now: head.includes('· сегодня') || head.includes('· идёт'),
+        held: head.includes(${JSON.stringify(DAY_LINE)}) || head.includes(${JSON.stringify(WEEK_LINE)}),
+      }
+    })()`)
+  const isNow = (seen, on) => seen.day === on && seen.now && !seen.held
+  const isHeld = (seen, on) => seen.day === on && !seen.now && seen.held
+  const lying = async (store, test) => (await baseRows(store)).filter((each) => !each.deleted && test(each))
+
+  // ─ Ничего не набрано — новый день сразу, и правка, где ничего не меняли, его не держит.
+  await evening('/')
+  const before = await shown('day')
+  await midnight()
+  const clean = await shown('day')
+  await evening('/')
+  await editRecord('Щи')
+  await midnight()
+  const opened = await shown('day')
+  check(
+    'полночь, ничего не набрано: «Сегодня» сразу на новом дне, и с открытой нетронутой правкой — Р-94',
+    isNow(before, day) && isNow(clean, next) && isNow(opened, next),
+    JSON.stringify([before, clean, opened]),
+  )
+
+  // ─ Правка записи: две полуночи подряд день прежний; записали — в него, экран на новом.
+  await evening('/')
+  await editRecord('Щи')
+  await typeIn('intake-note', 'полночь прогона')
+  await midnight()
+  const first = await shown('day')
+  const fit = await atWidths([320, 360], fitOf('.screen-head p, .screen-head .link-btn'))
+  await midnight(1)
+  const second = await shown('day')
+  const note = await valueIn('intake-note')
+  await midnight()
+  await pressButton('Сохранить')
+  const written = await shown('day')
+  const [noted] = await lying('intake', (each) => each.note === 'полночь прогона')
+  check(
+    'полночь при набранной заметке: всё на месте, день прежний и без «сегодня», две полуночи подряд; записали — запись в прежнем дне, экран на новом — Р-94',
+    isHeld(first, day) && isHeld(second, day) && note === 'полночь прогона' && noted?.date === day && isNow(written, next),
+    `${JSON.stringify([first, second, written])}; «${note}»; запись ${noted?.date}`,
+  )
+  check(
+    'строка о новом дне на 320 и 360: надпись целиком, вбок не листается — Р-94',
+    fit.every(({ seen }) => seen?.count > 0 && seen.cut.length === 0 && seen.outside.length === 0 && seen.sideways === 0),
+    JSON.stringify(fit),
+  )
+
+  // ─ «К сегодняшнему дню» с удержанного дня: вопрос; адрес при этом не меняется.
+  await evening('/')
+  await editRecord('Щи')
+  await typeIn('intake-note', 'передумали')
+  await midnight()
+  await pressButton('К сегодняшнему дню')
+  const asked = await leaveAsked()
+  await answerLeave(STAY)
+  const stayed = [await shown('day'), await valueIn('intake-note')]
+  await pressButton('К сегодняшнему дню')
+  await answerLeave(LEAVE)
+  const gone = [await shown('day'), await valueIn('intake-note')]
+  check(
+    '«К сегодняшнему дню» с удержанного дня: «Остаться» — заметка на месте, «Уйти» — новый день без формы — Р-94',
+    asked && isHeld(stayed[0], day) && stayed[1] === 'передумали' && isNow(gone[0], next) && gone[1] === null,
+    JSON.stringify([asked, ...stayed, ...gone]),
+  )
+
+  // ─ День из адреса: от полуночи не меняется, набранное на месте, строки о новом дне нет.
+  await evening(`/?day=${day}`)
+  await editRecord('Щи')
+  await typeIn('intake-note', 'день выбран')
+  await midnight()
+  const chosen = [await shown('day'), await valueIn('intake-note')]
+  await pressButton('Отмена')
+  const chosenLeft = await shown('day')
+  check(
+    'день, выбранный руками, от полуночи не меняется: набранное на месте, после «Отмены» — тот же день — Р-94',
+    chosen[0].day === day && !chosen[0].held && chosen[1] === 'день выбран' && chosenLeft.day === day && !chosenLeft.held,
+    JSON.stringify([...chosen, chosenLeft]),
+  )
+
+  // ─ «Не было» в «Как обычно?»: строка на месте, дни — датами.
+  await evening('/')
+  await unfold('Как обычно?')
+  await act(`document.querySelector('.usual__row .btn:not(.usual__yes)')?.click()`)
+  await sleep(400)
+  await typeIn('skip-reason', 'гости')
+  await midnight()
+  const usual = {
+    ...(await shown('day')),
+    reason: await valueIn('skip-reason'),
+    row: await run(`document.querySelector('.usual__what')?.textContent ?? ''`),
+  }
+  await pressButton('Отмена')
+  const usualLeft = await shown('day')
+  check(
+    'полночь при причине в «Как обычно?»: причина на месте, день назван датой; «Отмена» — новый день — Р-94',
+    isHeld(usual, day) && usual.reason === 'гости' && /^\d+ .*, ужин/.test(usual.row) && isNow(usualLeft, next),
+    JSON.stringify([usual, usualLeft]),
+  )
+
+  // ─ Название шаблона дня.
+  await evening('/')
+  await pressButton('Сохранить день как шаблон')
+  await typeIn('template-name', 'Полночь прогона')
+  await midnight()
+  const template = [await shown('day'), await valueIn('template-name')]
+  await pressButton('Сохранить')
+  const templateLeft = await shown('day')
+  const [made] = await lying('templates', (each) => each.name === 'Полночь прогона')
+  check(
+    'полночь при набранном названии шаблона дня: на месте; записан — из прежнего дня, экран на новом — Р-94',
+    isHeld(template[0], day) && template[1] === 'Полночь прогона' && made?.items.length === 2 && isNow(templateLeft, next),
+    `${JSON.stringify([...template, templateLeft])}; блюд в шаблоне ${made?.items.length}`,
+  )
+
+  // ─ Причина «Не было» у текущего приёма: ужин после полуночи остаётся ужином.
+  await evening('/')
+  await clickInMeal('Ужин', 'Не было')
+  await sleep(400)
+  await typeIn('skip-reason', 'не успел до полуночи')
+  await midnight()
+  const skipping = [await shown('day'), await valueIn('skip-reason')]
+  await pressButton('Готово')
+  const skipLeft = await shown('day')
+  const [skip] = await lying('skips', (each) => each.reason === 'не успел до полуночи')
+  check(
+    'полночь при набранной причине «Не было»: на месте; записали — отметка у вчерашнего ужина, экран на новом — Р-94',
+    isHeld(skipping[0], day) && skipping[1] === 'не успел до полуночи' && skip?.date === day && skip?.meal === 'dinner' && isNow(skipLeft, next),
+    `${JSON.stringify([...skipping, skipLeft])}; отметка ${skip?.date} ${skip?.meal}`,
+  )
+
+  // ─ Новое блюдо в поиске приёма; найденное и записанное день не держит.
+  const query = () => run(`document.querySelector('.meal__pick .search')?.value ?? null`)
+  const search = async (text) => {
+    await act(`set(document.querySelector('.meal__pick .search'), ${JSON.stringify(text)})`)
+    await sleep(400)
+  }
+  await evening('/')
+  await search('Кутья прогона')
+  await midnight()
+  const naming = [await shown('day'), await query()]
+  await act(`document.querySelector('.meal__pick .pick__new')?.click()`)
+  await sleep(1000)
+  const namedLeft = await shown('day')
+  const [dish] = await lying('dishes', (each) => each.name === 'Кутья прогона')
+  const [firstEaten] = await lying('intake', (each) => each.dishId === dish?.id)
+  await evening('/')
+  await search('комп')
+  await act(`document.querySelector('.meal__pick .pick__found .chip')?.click()`)
+  await sleep(1000)
+  const leftover = await query()
+  await midnight()
+  const found = await shown('day')
+  check(
+    'полночь при названии нового блюда: на месте; завели — запись во вчерашнем ужине, экран на новом; поиск, которым уже записали, день не держит — Р-94',
+    isHeld(naming[0], day) && naming[1] === 'Кутья прогона' && firstEaten?.date === day && firstEaten?.meal === 'dinner' && isNow(namedLeft, next) &&
+      leftover === 'комп' && isNow(found, next),
+    `${JSON.stringify([...naming, namedLeft])}; запись ${firstEaten?.date} ${firstEaten?.meal}; поиск «${leftover}» ${JSON.stringify(found)}`,
+  )
+
+  // ─ «Неделя» в ночь на понедельник: ничего не набрано — новая сразу.
+  const newNorm = async () => {
+    await unfold('Нормы')
+    await pressButton('Новая норма')
+    await typeIn('norm-name', 'Полночь недели')
+  }
+  await evening('/week', toSunday)
+  const weekBefore = await shown('week')
+  await midnight(toSunday)
+  const weekClean = await shown('week')
+  check(
+    'ночь на понедельник, ничего не набрано: «Неделя» сразу на новой — Р-94',
+    isNow(weekBefore, week) && isNow(weekClean, nextWeek),
+    JSON.stringify([weekBefore, weekClean]),
+  )
+
+  // ─ Новая норма: держит неделю; год с опечаткой не записан и неделю не отпускает.
+  await evening('/week', toSunday)
+  await newNorm()
+  await act(`document.querySelector('[name="norm-category"]').click()`)
+  await typeIn('norm-max', '3')
+  await midnight(toSunday)
+  const norming = [await shown('week'), await valueIn('norm-name')]
+  const weekFit = await atWidths([320, 360], fitOf('.screen-head p, .screen-head .link-btn'))
+  await typeIn('norm-since', '0202-02-02')
+  await pressButton('Сохранить')
+  const typo = {
+    said: await run(`document.querySelector('.form .error')?.textContent ?? ''`),
+    written: (await lying('norms', (each) => each.name === 'Полночь недели')).length,
+    ...(await shown('week')),
+  }
+  await typeIn('norm-since', '')
+  await pressButton('Сохранить')
+  const normLeft = await shown('week')
+  const saved = (await lying('norms', (each) => each.name === 'Полночь недели')).length
+  check(
+    'ночь на понедельник при новой норме: набранное и неделя на месте; записали — норма в базе, экран на новой неделе — Р-94',
+    isHeld(norming[0], week) && norming[1] === 'Полночь недели' && saved === 1 && isNow(normLeft, nextWeek) &&
+      weekFit.every(({ seen }) => seen?.count > 0 && seen.cut.length === 0 && seen.outside.length === 0 && seen.sideways === 0),
+    `${JSON.stringify([...norming, normLeft])}; норм ${saved}; ${JSON.stringify(weekFit)}`,
+  )
+  check(
+    '«С какого дня» 0202 года: форма говорит об опечатке, нормы в базе нет, форма открыта — Р-94',
+    has(typo.said, 'похоже на опечатку') && typo.written === 0 && isHeld(typo, week),
+    JSON.stringify(typo),
+  )
+
+  // ─ Правка нормы: «Отмена» отпускает неделю.
+  await evening('/week', toSunday)
+  await unfold('Нормы')
+  await act(`document.querySelector('[aria-label="Поправить норму: Сладкое"]')?.click()`)
+  await sleep(400)
+  await typeIn('norm-max', '2')
+  await midnight(toSunday)
+  const editing = [await shown('week'), await valueIn('norm-max')]
+  await pressButton('Отмена')
+  const editLeft = await shown('week')
+  check(
+    'ночь на понедельник при правке нормы: число на месте; «Отмена» — новая неделя — Р-94',
+    isHeld(editing[0], week) && editing[1] === '2' && isNow(editLeft, nextWeek),
+    JSON.stringify([...editing, editLeft]),
+  )
+}
+
+/**
  * Калорийность быстро (Р-79): норма на сегодня и два блюда без калорий —
  * «Воде» число вписано в блоке «Калории», «Чаю» — ответом ИИ на «Блюдах».
  */
@@ -5917,6 +6185,17 @@ const seedHabits = () => seed(food, synced, weeks, habits)
 /** После `editScenario`: кисель без категории — второе блюдо для «Уйти» с карточки. */
 const kissel = () => ({ dishes: [{ id: 'dish:кисель прогона', name: 'Кисель прогона', portionGrams: 200, kcal100: 40, ingredients: [] }] })
 const seedForms = () => seed(food, synced, weeks, habits, kissel)
+/** К полуночи: сегодня завтрак и обед записаны, ужин пуст; вчера ужина не хватает — о нём спрашивает «Как обычно?». */
+const evening = ({ today, yesterday, before }) => ({
+  meals: [{ id: 'meals:main', meals: ['lunch', 'dinner'] }],
+  intake: [
+    eaten('E1', before, 'dinner', 'торт'),
+    eaten('E2', yesterday, 'lunch', 'борщ'),
+    eaten('A5', today, 'breakfast', 'щи'),
+    eaten('B2', today, 'lunch', 'компот'),
+  ],
+})
+const seedEvening = () => seed(food, synced, weeks, evening)
 
 // ─── Прогон ────────────────────────────────────────────────────────────────
 
@@ -5940,6 +6219,8 @@ const PARTS = {
   dishes: [seedHabits, removeScenario, editScenario, marksScenario],
   // Самый долгий, один на часть: все формы, «Назад» и вкладки.
   leave: [seedForms, leaveScenario],
+  // Часы страницы переведены: записи — с завтрашней отметкой правки, другим сценариям их не видеть.
+  midnight: [seedEvening, midnightScenario],
   place: [seedHabits, clearScenario, placeScenario],
   calories: [seedHabits, kcalScenario, fillScenario, aroundScenario, kcalWindowsScenario],
   demo: [seedHabits, neighbourCalls, demoScenario],

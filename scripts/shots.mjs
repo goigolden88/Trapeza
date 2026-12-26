@@ -127,6 +127,33 @@ async function weekLater() {
   await send('Page.removeScriptToEvaluateOnNewDocument', { identifier })
 }
 
+/** Набирает в поле — так, чтобы это увидел React. */
+const type = (name, text) => async () => {
+  await run(`(() => {
+    const input = document.querySelector('[name="${name}"]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(text)})
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+}
+
+/** На открытой странице прошло `days` суток, и к ней вернулись из фона (Р-94). Перезагрузка возвращает часы на `NOW`. */
+const daysPass = (days) => async () => {
+  await run(`(() => {
+    const later = ${Date.parse(NOW)} + ${days} * 24 * 60 * 60 * 1000
+    globalThis.Date = class extends Date {
+      constructor(...args) {
+        super(...(args.length === 0 ? [later] : args))
+      }
+      static now() {
+        return later
+      }
+    }
+    document.dispatchEvent(new Event('visibilitychange'))
+  })()`)
+}
+
+const headSays = (text) => `document.querySelector('.screen-head').textContent.includes(${JSON.stringify(text)})`
+
 /** Отметка «куплено» сделана двумя неделями раньше: день сдвинут в базе демо, страница открыта заново (Р-89). */
 async function oldTrip() {
   await run(`new Promise((done, fail) => {
@@ -229,6 +256,18 @@ const SCREENS = [
     steps: [[tap('[aria-label^="Поправить: "]'), exists('[name="intake-portions"]')]],
   },
   {
+    // Полночь прошла, а в правке записи набрано (Р-94): день прежний, под датой — строка о новом.
+    name: 'today-held',
+    route: '/',
+    title: 'Сегодня',
+    ready: exists('.meal__records'),
+    steps: [
+      [tap('[aria-label^="Поправить: "]'), exists('[name="intake-note"]')],
+      [type('intake-note', 'без сахара'), `document.querySelector('[name="intake-note"]').value === 'без сахара' && history.state?.leaveGuard !== undefined`],
+      [daysPass(1), `${headSays('Наступил новый день')} && document.querySelector('[name="intake-note"]').value === 'без сахара'`],
+    ],
+  },
+  {
     // Завтрак очищен: с обедом ждут двое — под ними «Записать все» (Р-80).
     name: 'today-usual',
     route: '/',
@@ -272,6 +311,19 @@ const SCREENS = [
     ],
   },
   { name: 'week', route: '/week', title: 'Неделя', ready: exists('.norm--kcal') },
+  {
+    // Наступил понедельник, а в форме нормы набрано (Р-94); год с опечаткой — отказ под полями.
+    name: 'week-held',
+    route: '/week',
+    title: 'Неделя',
+    ready: exists('[aria-label^="Поправить норму: "]'),
+    steps: [
+      [tap('[aria-label^="Поправить норму: "]'), fieldFits('norm-since')],
+      [type('norm-since', '0202-02-02'), `document.querySelector('[name="norm-since"]').value === '0202-02-02' && history.state?.leaveGuard !== undefined`],
+      [daysPass(2), headSays('Началась новая неделя')],
+      [tap('.norm__categories ~ .form__actions button[type="submit"]', 'Сохранить'), `/похоже на опечатку/.test(document.querySelector('.form .error')?.textContent ?? '')`],
+    ],
+  },
   {
     // Норма калорий правится с «Недели» (Р-83): тап по первой строке «Норм».
     name: 'week-kcal-form',

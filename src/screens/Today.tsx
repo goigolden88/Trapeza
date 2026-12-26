@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigationType, useSearchParams } from 'react-router-dom'
 import { db } from '../app/core.ts'
-import { addDays, formatDate, formatDateLong, formatPeriod, nowIso, plural, weekPeriod, type DateStr } from '../shared/core/dates.ts'
+import { addDays, formatDate, formatDateLong, formatPeriod, nowIso, plural, toDateStr, weekPeriod, type DateStr } from '../shared/core/dates.ts'
 import { ulid } from '../shared/core/id.ts'
 import type { Category, Dish, Intake, Meal, Norm, Skip, Template } from '../app/model.ts'
 import { activeDishes, createDishFromSearch } from '../modules/food/catalog.ts'
@@ -18,12 +18,12 @@ import {
 } from '../modules/food/forms.ts'
 import { kcalText, sumKcal } from '../modules/food/kcal.ts'
 import { kcalNormOn, kcalNumberText, type KcalRules } from '../modules/food/kcalNorm.ts'
-import { FORMS, formatNumber, MEAL_NAMES, MEALS, normCheckText, portions, touchText } from '../modules/food/labels.ts'
+import { DAY_HELD, FORMS, formatNumber, MEAL_NAMES, MEALS, normCheckText, portions, touchText } from '../modules/food/labels.ts'
 import { currentMeal, DEFAULT_MEAL_HOURS, MEAL_HOURS_KEY, readMealHours, startedMeals, type MealHours } from '../modules/food/meals.ts'
 import { normName, sameName } from '../modules/food/names.ts'
 import { activeNorms, checkWeek, indexDays, touchedNorms } from '../modules/food/norms.ts'
 import { memories } from '../modules/food/memories.ts'
-import { frequentDishes, pickSections, type NewDishOffer } from '../modules/food/picker.ts'
+import { frequentDishes, newDishOffer, pickSections, type NewDishOffer } from '../modules/food/picker.ts'
 import { placeHints, placesOf, placeText, type Place } from '../modules/food/places.ts'
 import { ratingText, tapStar } from '../modules/food/rating.ts'
 import { previousMeal, repeatItems } from '../modules/food/repeat.ts'
@@ -71,6 +71,8 @@ import { useFirstRun } from '../shared/screens/useFirstRun.ts'
 import { useWhatsNew } from '../shared/screens/useWhatsNew.ts'
 import { config } from '../app/config.ts'
 import { CHANGES } from '../changes.ts'
+import { Card } from './card.ts'
+import { useHeldDay, useHoldsDay } from './heldDay.ts'
 import { KcalBlock, KcalNormEditor } from './KcalNorm.tsx'
 import { DishChips, PickFound } from './Pick.tsx'
 import { Stars } from './Stars.tsx'
@@ -104,12 +106,22 @@ function describe(error: unknown): string {
  * Прошлый день — тот же экран с `?day=ГГГГ-ММ-ДД`, как «Время» в «Делу Время»
  * (их Р-25, Р-27): день в адресе переживает перезагрузку, без параметра —
  * сегодня; это и адрес ярлыка «Записать».
+ *
+ * Наступила полночь, а здесь набрано, — экран остаётся на прежнем дне, пока
+ * не запишут, не сотрут или не закроют форму (Р-94).
  */
 export function Today() {
   const today = useToday()
   const [params, setParams] = useSearchParams()
-  const day = viewedDay(params.get('day'), today)
+  const held = useHeldDay(today)
+  const asked = params.get('day')
+  /** День, на котором экран стоял бы без набранного. */
+  const due = viewedDay(asked, today)
+  // Выбранный руками день — как в адресе: от полуночи он не меняется.
+  const day = due === asked ? due : held.day
   const isToday = day === today
+  /** Сегодняшний — или тот, что был сегодняшним, пока на нём дописывают. */
+  const isCurrent = day === held.day
   const food = useFood()
   const [hours, setHours] = useState<MealHours>(DEFAULT_MEAL_HOURS)
   const mark = syncDot(useSyncStatus())
@@ -133,7 +145,15 @@ export function Today() {
   }, [day, navigation])
 
   // Сегодняшний — без параметра: ровно тот адрес, что открывает ярлык.
-  const show = (next: DateStr) => setParams(next === today ? {} : { day: next })
+  const show = (next: DateStr) => {
+    const go = () => setParams(next === today ? {} : { day: next })
+    if (next !== today || held.day === today) return go()
+    // С удержанного дня адрес может и не смениться — маршруты о набранном не спросят.
+    askToLeave(() => {
+      held.release()
+      if (asked !== null) go()
+    })
+  }
 
   return (
     <>
@@ -198,6 +218,7 @@ export function Today() {
           {formatDateLong(day)}
           {isToday && ' · сегодня'}
         </p>
+        {day !== due && <p>{DAY_HELD}</p>}
         {!isToday && (
           <button type="button" className="link-btn" onClick={() => show(today)}>
             К сегодняшнему дню
@@ -226,21 +247,43 @@ export function Today() {
       )}
 
       {food.status === 'failed' && <p className="error">Записи не прочитались: {food.error}</p>}
-      {/* Ключ — день: открытый приём и правка записи — про свой день. */}
-      {food.status === 'ready' && <Day key={day} day={day} today={today} data={food.data} hours={hours} />}
+      {/* Ключ — день: открытый приём и правка записи — про свой день. Набранное внутри держит его после полуночи (Р-94). */}
+      {food.status === 'ready' && (
+        <Card cards={held.inside}>
+          <Day key={day} day={day} today={today} isCurrent={isCurrent} data={food.data} hours={hours} />
+        </Card>
+      )}
     </>
   )
 }
 
-function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: Data; hours: MealHours }) {
-  const isToday = day === today
-  const now = useNow(CLOCK_MS, isToday)
+function Day({
+  day,
+  today,
+  isCurrent,
+  data,
+  hours,
+}: {
+  day: DateStr
+  /** Настоящее сегодня: удержанный день уже прошёл. */
+  today: DateStr
+  /** Сегодняшний день — или удержанный набранным (Р-94). */
+  isCurrent: boolean
+  data: Data
+  hours: MealHours
+}) {
+  const tick = useNow(CLOCK_MS, isCurrent)
+  // День кончился, а экран ещё на нём, — часы стоят на том, что было видно: сменись приём,
+  // с ним ушли бы и «Не было», и поиск блюда вместе с набранным.
+  const [now, setNow] = useState(tick)
+  const over = day < today || toDateStr(tick) > day
+  if (!over && now !== tick) setNow(tick)
   // undefined — приём не выбирали: у сегодняшнего дня открыт текущий.
   const [chosen, setChosen] = useState<Meal | null | undefined>(undefined)
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const edits = useForms<Draft<IntakeInput>>()
-  const current = isToday ? currentMeal(now, hours) : null
+  const current = isCurrent ? currentMeal(now, hours) : null
   const open = chosen === undefined ? current : chosen
 
   const save: Save = async (action) => {
@@ -266,7 +309,7 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
   // «Не было» — у основного приёма, на сегодня — у начавшегося (Р-59).
   const started = startedMeals(current)
   // После перерыва «Сегодня» не спрашивает и не упрекает (Р-80). Прошлый день, открытый руками, — как всегда.
-  const quiet = isToday && isQuiet(data.intake, skippedKeys(data.skips, data.intake), today)
+  const quiet = isCurrent && isQuiet(data.intake, skippedKeys(data.skips, data.intake), day)
 
   // Пустой справочник — подсказка над приёмами, а не вместо них: первое блюдо
   // заводится и поиском приёма (Р-37).
@@ -292,7 +335,16 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
       )}
       {quiet && <QuietCard />}
       {current !== null && !quiet && (
-        <Usual today={today} current={current} mains={mains} data={data} dishes={dishes} save={save} onNote={setNote} />
+        <Usual
+          day={day}
+          today={today}
+          current={current}
+          mains={mains}
+          data={data}
+          dishes={dishes}
+          save={save}
+          onNote={setNote}
+        />
       )}
       {!quiet && (
         <KcalBlock day={day} today={today} rules={kcalNorm} records={dayRecords} data={data} dishes={dishes} />
@@ -312,7 +364,7 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
           meal={meal}
           day={day}
           today={today}
-          current={meal === current}
+          current={day === today && meal === current}
           open={meal === open}
           onToggle={() => setChosen(meal === open ? null : meal)}
           records={meals[meal]}
@@ -336,11 +388,11 @@ function Day({ day, today, data, hours }: { day: DateStr; today: DateStr; data: 
         <SaveTemplate kind="day" records={dayRecords} templates={data.templates} dishes={dishes} save={save} onNote={setNote} />
       )}
       {/* Кто зовёт из соседних приложений (Р-87): после записи еды, а не перед ней. */}
-      {isToday && <Nearby />}
+      {day === today && <Nearby />}
       <NormsBlock day={day} today={today} data={data} dishes={dishes} />
       <DaySummaryBlock records={dayRecords} dishes={dishes} data={data} />
       {/* Где ели и что понравилось в это же число (Р-87) — вспомнить, а не сделать: последним. */}
-      {isToday && <OnThisDay feedItems={memories} />}
+      {day === today && <OnThisDay feedItems={memories} />}
     </>
   )
 }
@@ -919,9 +971,11 @@ function SkipForm({ onDone, onCancel }: { onDone: (reason: string) => Promise<vo
  * в «Основных приёмах» не спрашиваются. Сворачивается (Р-31): у заголовка —
  * сколько приёмов ждут; каждый день начинается развёрнутым, свёрнутый
  * остаётся свёрнутым до конца дня (Р-32). Ждут два приёма или больше —
- * «Записать все»: каждому то, что на его кнопке (Р-80).
+ * «Записать все»: каждому то, что на его кнопке (Р-80). День удержан
+ * набранным (Р-94) — вместо «сегодня» и «вчера» даты: сегодня уже другое.
  */
 function Usual({
+  day,
   today,
   current,
   mains,
@@ -930,6 +984,9 @@ function Usual({
   save,
   onNote,
 }: {
+  /** День экрана: о нём и о вчерашнем до него спрашивает блок. */
+  day: DateStr
+  /** Настоящее сегодня. */
   today: DateStr
   current: Meal
   mains: readonly Meal[]
@@ -943,13 +1000,14 @@ function Usual({
   const { busy, once } = useOnce()
 
   const skipped = skippedKeys(data.skips, data.intake)
-  const rows = unansweredMeals(data.intake, today, current, skipped, mains).flatMap((row) => {
+  const rows = unansweredMeals(data.intake, day, current, skipped, mains).flatMap((row) => {
     const offer = usualOffer(row.meal, row.date, data.templates, data.intake, dishes)
     return offer ? [{ ...row, offer }] : []
   })
   if (rows.length === 0) return null
 
-  const when = (row: Unanswered) => `${row.date === today ? 'Сегодня' : 'Вчера'}, ${MEAL_NAMES[row.meal].toLowerCase()}`
+  const dayName = (date: DateStr) => (day !== today ? formatDateLong(date) : date === today ? 'Сегодня' : 'Вчера')
+  const when = (row: Unanswered) => `${dayName(row.date)}, ${MEAL_NAMES[row.meal].toLowerCase()}`
 
   /**
    * Один приём или все разом — одной записью в базу. Пуст ли приём, сверяется
@@ -958,7 +1016,7 @@ function Usual({
    */
   async function accept(chosen: readonly (Unanswered & { offer: Offer })[]) {
     await save(async () => {
-      const known = await db.getByIndex('intake', 'date', { from: addDays(today, -1), to: today })
+      const known = await db.getByIndex('intake', 'date', { from: addDays(day, -1), to: day })
       const left = chosen.filter((row) => !known.some((record) => record.date === row.date && record.meal === row.meal))
       if (left.length === 0) return
       const made = left.flatMap((row) =>
@@ -989,7 +1047,7 @@ function Usual({
   }
 
   return (
-    <Fold id={usualFoldId(today)} title="Как обычно?" summary={waitingText(rows.length)}>
+    <Fold id={usualFoldId(day)} title="Как обычно?" summary={waitingText(rows.length)}>
       <ul className="plain">
         {rows.map((row) => {
           const key = skipKey(row.date, row.meal)
@@ -1256,6 +1314,10 @@ function DishPicker({
   onNote: (text: string) => void
 }) {
   const [query, setQuery] = useState('')
+  // Название нового блюда держит день после полуночи (Р-94). Записали найденное — поиск своё
+  // отработал: текст в поле остаётся, но держать нечего.
+  const [spent, setSpent] = useState('')
+  useHoldsDay(query !== spent && newDishOffer(query, [...dishes.values()]) !== null)
   // Только «Завести и записать»: кнопки блюд не гаснут — повторный тап
   // прибавляет порцию, а быстрые тапы ждут друг друга в `writeTap`.
   const { busy, once } = useOnce()
@@ -1273,6 +1335,7 @@ function DishPicker({
         onNote(`«${dish.name}» здесь уже записано в граммах — поправьте ту запись`)
         return
       }
+      setSpent(query)
       const amount = amountText(result.record)
       // Задетые нормы — по записям до тапа. Этот день — из базы: экран при
       // быстрых тапах отстаёт и прошлого тапа ещё не знает.

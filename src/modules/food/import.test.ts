@@ -210,6 +210,24 @@ describe('раздел dishes: дозаполнение заведённых б�
     expect(plan.skipped).toBe(1)
   })
 
+  it('пустая заготовка рецепта: у блюда без рецепта — названа, а не «уже есть»; свой рецепт есть — «уже есть»', () => {
+    const blank = 'Порций:\nВремя:\n'
+    const only = importDishes([{ name: 'Борщ', recipe: blank }], base({ dishes: [borsch] }), context())
+    expect(only.issues).toEqual([{ section: 'dishes', title: 'Борщ', reason: 'рецепт пришёл пустым — не записан' }])
+    expect(only.writes.dishes).toEqual([])
+    expect(only.skipped).toBe(0)
+
+    // Остальное из той же записи дописано — о рецепте заметкой.
+    const partly = importDishes([{ name: 'Борщ', recipe: blank, ingredients }], base({ dishes: [borsch] }), context())
+    expect(partly.writes.dishes).toEqual([{ ...borsch, updatedAt: now, ingredients: read }])
+    expect(partly.issues).toEqual([])
+    expect(partly.notes).toEqual([{ section: 'dishes', title: 'Борщ', text: 'рецепт пришёл пустым — не записан' }])
+
+    const own = importDishes([{ name: 'Борщ', recipe: blank }], base({ dishes: [{ ...borsch, recipe }] }), context())
+    expect(own.issues).toEqual([])
+    expect(own.skipped).toBe(1)
+  })
+
   it('кривой состав у заведённого блюда — в отчёт, блюдо не трогается', () => {
     const plan = importDishes(
       [{ name: 'Борщ', ingredients: [{ product: 'Свёкла', amount: 100 }] }],

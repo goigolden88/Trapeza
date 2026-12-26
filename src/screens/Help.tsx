@@ -14,7 +14,7 @@ import { FORMS, hourText, monthsText, shareText } from '../modules/food/labels.t
 import { AISLE_NAMES, DEFAULT_AISLE, NOT_AT_HOME, UNIT_LIST } from '../modules/food/ingredients.ts'
 import { DEFAULT_MEAL_HOURS } from '../modules/food/meals.ts'
 import { HABIT_DAYS, HABIT_WINDOW_DAYS } from '../modules/food/memories.ts'
-import { MAX_LIMIT_DAYS, MIN_LIMIT_DAYS, MIN_NORM_DAYS, NORM_BARS_WEEKS, NORM_MIN_WEEKS, WEEK_DAYS } from '../modules/food/norms.ts'
+import { MAX_LIMIT_DAYS, MIN_LIMIT_DAYS, MIN_NORM_DAYS, MIN_SINCE_YEAR, NORM_BARS_WEEKS, NORM_MIN_WEEKS, WEEK_DAYS } from '../modules/food/norms.ts'
 import { FREQUENT_MAX } from '../modules/food/picker.ts'
 import { PLACE_HINTS, SKIP, SKIP_TO, TAKE, TAKE_FROM } from '../modules/food/places.ts'
 import { RATING_MAX } from '../modules/food/rating.ts'
@@ -242,7 +242,7 @@ export function Help() {
           больше. «Раз» — день, в котором была хоть одна категория нормы. Серий нет: пропуск ничего не
           обнуляет. «Не меньше» — от {MIN_NORM_DAYS} до {daysOf(WEEK_DAYS)}, «не больше» — от {MIN_LIMIT_DAYS}{' '}
           до {daysOf(MAX_LIMIT_DAYS)}: предел во всю неделю ничего не ограничивает. «С какого дня» — по
-          желанию; пусто — вся история.
+          желанию; пусто — вся история. Год раньше {MIN_SINCE_YEAR} форма сочтёт опечаткой и не запишет.
         </p>
         <p>
           Нормы без цвета — словами и числом: у «не меньше» — сколько дней набралось из нормы, у «не больше»
@@ -520,6 +520,12 @@ export function Help() {
           «Как обычно?» — у форм блюда, записи, шаблона, категории и нормы, у причины «Не было», калорийности,
           своего вопроса ИИ и его ответа. Поиск не в счёт. Смахнули приложение из списка открытых — спросить
           оно не успеет, и набранное пропадёт.
+        </p>
+        <p>
+          <b>Полночь набранного не стирает.</b> «Сегодня» остаётся на прежнем дне, а в ночь на понедельник «Неделя» —
+          на прежней неделе, пока вы не запишете, не сотрёте или не закроете форму; запись ложится в тот день, о
+          новом говорит строка под датой. Так же утром, если форма осталась открытой с вечера. Название нового блюда
+          в поиске приёма ждёт тоже. Ничего не набрано — новый день сразу.
         </p>
         <p>
           <b>«Трапеза» в двух окнах</b> или правка с другого устройства, пока форма открыта, — «Сохранить» у блюда,

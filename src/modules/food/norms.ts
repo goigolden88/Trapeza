@@ -217,8 +217,11 @@ export const MIN_NORM_DAYS = 1
 export const MIN_LIMIT_DAYS = 0
 export const MAX_LIMIT_DAYS = WEEK_DAYS - 1
 
+/** «С какого дня»: год раньше — опечатка в поле даты («0202»), а не начало учёта. */
+export const MIN_SINCE_YEAR = 2000
+
 /** Поля формы — строками, как их видит человек. */
-export type NormInput = { name: string; categoryIds: string[]; minDays: string; maxDays: string; since: string }
+export type NormInput= { name: string; categoryIds: string[]; minDays: string; maxDays: string; since: string }
 
 export function normInput(norm?: Norm): NormInput {
   return {
@@ -276,6 +279,9 @@ export function readNorm(
   }
 
   const sinceText = input.since.trim()
+  if (isDateStr(sinceText) && Number(sinceText.slice(0, 4)) < MIN_SINCE_YEAR) {
+    return { problem: `«С какого дня» — год ${sinceText.slice(0, 4)}: похоже на опечатку, поправьте или сотрите` }
+  }
   if (sinceText && (!isDateStr(sinceText) || sinceText > today)) {
     return { problem: '«С какого дня» — прошедший день или пусто' }
   }
