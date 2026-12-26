@@ -9,7 +9,6 @@
  */
 
 import {
-  addMonths,
   formatMonth,
   isDateStr,
   isMonthStr,
@@ -33,25 +32,19 @@ export function monthTitle(month: MonthStr): string {
 // ─── Выбор месяца и года (их Р-77), период выгрузки (их Р-79) ─────────────
 
 /**
- * Месяцы для выбора: от первого месяца с записями до текущего, свежие сверху.
- * `shown` — показанный сейчас: он в списке всегда, даже если листали раньше
- * первой записи. Кривые и будущие даты не в счёт.
+ * Месяцы для выбора: те, где есть записи, и текущий, свежие сверху. Месяцев
+ * без записей нет: с опечаткой в годе — 0202 — их были бы десятки тысяч (Р-95).
+ * Кривые и будущие даты не в счёт.
  */
-export function monthChoices(dates: readonly string[], today: DateStr, shown?: MonthStr): MonthStr[] {
-  const last = monthOf(today)
-  let first = last
-  for (const date of dates) {
-    if (isDateStr(date) && date <= today && monthOf(date) < first) first = monthOf(date)
-  }
-  if (shown !== undefined && isMonthStr(shown) && shown < first) first = shown
-  const list: MonthStr[] = []
-  for (let month = first; month <= last; month = addMonths(month, 1)) list.push(month)
-  return list.reverse()
+export function monthChoices(dates: readonly string[], today: DateStr): MonthStr[] {
+  const months = new Set([monthOf(today)])
+  for (const date of dates) if (isDateStr(date) && date <= today) months.add(monthOf(date))
+  return [...months].sort().reverse()
 }
 
-/** Годы тех же месяцев, свежие сверху. */
-export function yearChoices(months: readonly MonthStr[]): number[] {
-  return [...new Set(months.map((month) => Number(month.slice(0, 4))))]
+/** Годы тех же месяцев, свежие сверху, — четырьмя знаками, как их читает `exportSpan`: `0202`. */
+export function yearChoices(months: readonly MonthStr[]): string[] {
+  return [...new Set(months.map((month) => month.slice(0, 4)))]
 }
 
 /** Период выгрузки markdown и его название для шапки файла. Null — за всё время. */

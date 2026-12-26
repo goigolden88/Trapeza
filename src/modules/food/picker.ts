@@ -90,6 +90,15 @@ export function newDishOffer(query: string, dishes: readonly Dish[]): NewDishOff
   return archived ? { kind: 'restore', dish: archived } : { kind: 'create', name }
 }
 
+/**
+ * Набрано название нового блюда, а не поиск (Р-95): ни одно блюдо из разделов
+ * не подошло. Такое держит день после полуночи (Р-94); нашлось хоть одно —
+ * искали, терять нечего.
+ */
+export function namesNewDish(query: string, sections: readonly PickSection[]): boolean {
+  return normName(query) !== '' && searchSections(sections, query).length === 0
+}
+
 /** Сколько блюд в разделах. */
 export function sectionsSize(sections: readonly PickSection[]): number {
   return sections.reduce((sum, section) => sum + section.dishes.length, 0)

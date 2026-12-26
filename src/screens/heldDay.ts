@@ -47,7 +47,8 @@ export function useHeldDay(today: DateStr): HeldDay {
 
 /**
  * Держит день, но «Назад» и вкладка о нём не спрашивают: название нового блюда,
- * набранное в поиске приёма (Р-94), — поиск вопроса не вызывает (Р-91).
+ * набранное в поиске приёма (Р-94), — поиск вопроса не вызывает (Р-91). Что
+ * считать названием, а что поиском, — `namesNewDish` (Р-95).
  */
 export function useHoldsDay(typed: boolean): void {
   const inside = useContext(UnsavedInside)

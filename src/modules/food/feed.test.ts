@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { monthPeriod } from '../../shared/core/dates.ts'
+import { addDays, monthPeriod } from '../../shared/core/dates.ts'
 import { filterFeed } from '../../shared/core/feed.ts'
 import type { Category, Dish, Intake, Norm } from '../../app/model.ts'
 import {
@@ -240,6 +240,56 @@ describe('«По неделям» — таблица для сравнения (
     const rows = weekRows(intakeMarkdown(stored(long), TODAY, { from: '2026-08-05', to: '2026-08-06' }))
     expect(rows).toHaveLength(6)
     expect(rows[rows.length - 1]).toBe('| 3–9 августа 2026 | 1 из 7 | 200 ккал по 1 из 1 записи |')
+  })
+
+  describe('пустые недели подряд — Р-95', () => {
+    const last = eaten('2026-09-08', 'lunch', 'каша')
+    const table = (date: string, period: Parameters<typeof intakeMarkdown>[2] = null) =>
+      weekRows(intakeMarkdown(stored([eaten(date, 'lunch', 'каша'), last]), TODAY, period))
+
+    it('восемь — строками, как раньше', () => {
+      const rows = table('2026-07-08')
+      expect(rows).toHaveLength(COMPARE_WEEKS + 3)
+      expect(rows[1]).toBe('| 13–19 июля 2026 | записей нет | — |')
+      expect(rows[COMPARE_WEEKS]).toBe('| 31 августа – 6 сентября 2026 | записей нет | — |')
+    })
+
+    it('девять — одной строкой: промежуток, сколько недель, «записей нет»', () => {
+      expect(table('2026-07-01')).toEqual([
+        '| 29 июня – 5 июля 2026 | 1 из 7 | 200 ккал по 1 из 1 записи |',
+        '| 6 июля – 6 сентября 2026, 9 недель | записей нет | — |',
+        '| 7–13 сентября 2026 | 1 из 7 | 200 ккал по 1 из 1 записи |',
+        '| 14–20 сентября 2026, идёт | записей нет | — |',
+      ])
+    })
+
+    it('до сегодня — в промежутке и идущая неделя, и это сказано', () => {
+      expect(weekRows(intakeMarkdown(stored([eaten('2026-07-01', 'lunch', 'каша')]), TODAY)).slice(1)).toEqual([
+        '| 6 июля – 20 сентября 2026, 11 недель, последняя идёт | записей нет | — |',
+      ])
+    })
+
+    it('период начался посреди перерыва — промежуток с его первой недели, не раньше', () => {
+      expect(table('2026-01-05', { from: '2026-06-10', to: TODAY })[0]).toBe(
+        '| 8 июня – 6 сентября 2026, 13 недель | записей нет | — |',
+      )
+    })
+
+    // Полный проход на каждую из 95 тысяч недель шёл бы две минуты — тест не уложился бы в свой предел.
+    it('записи за два года и одна с 0202 годом: таблица — промежутком, файл не раздут', () => {
+      const years = Array.from({ length: 730 }, (_, ago) => addDays(TODAY, -ago)).flatMap((date) =>
+        (['breakfast', 'lunch', 'dinner', 'snack'] as const).map((meal) => eaten(date, meal, 'каша')),
+      )
+      const without = intakeMarkdown(stored(years), TODAY)
+      const text = intakeMarkdown(stored([...years, eaten('0202-12-01', 'lunch', 'каша')]), TODAY)
+      const rows = weekRows(text)
+      expect(rows[0]).toBe('| 29 ноября – 5 декабря 0202 | 1 из 7 | 200 ккал по 1 из 1 записи |')
+      expect(rows[1]).toMatch(/^\| 6 декабря 0202 – 15 сентября 2024, 95\d{3} недел[иья] \| записей нет \| — \|$/)
+      // Остальное — слово в слово, как без опечатки.
+      expect(rows.slice(2)).toEqual(weekRows(without))
+      expect(text).toContain('### Декабрь 0202')
+      expect(text.length - without.length).toBeLessThan(500)
+    })
   })
 
   it('в периоде записей нет, а история есть — таблица есть, дней нет', () => {

@@ -23,7 +23,7 @@ import { currentMeal, DEFAULT_MEAL_HOURS, MEAL_HOURS_KEY, readMealHours, started
 import { normName, sameName } from '../modules/food/names.ts'
 import { activeNorms, checkWeek, indexDays, touchedNorms } from '../modules/food/norms.ts'
 import { memories } from '../modules/food/memories.ts'
-import { frequentDishes, newDishOffer, pickSections, type NewDishOffer } from '../modules/food/picker.ts'
+import { frequentDishes, namesNewDish, pickSections, type NewDishOffer } from '../modules/food/picker.ts'
 import { placeHints, placesOf, placeText, type Place } from '../modules/food/places.ts'
 import { ratingText, tapStar } from '../modules/food/rating.ts'
 import { previousMeal, repeatItems } from '../modules/food/repeat.ts'
@@ -1314,10 +1314,6 @@ function DishPicker({
   onNote: (text: string) => void
 }) {
   const [query, setQuery] = useState('')
-  // Название нового блюда держит день после полуночи (Р-94). Записали найденное — поиск своё
-  // отработал: текст в поле остаётся, но держать нечего.
-  const [spent, setSpent] = useState('')
-  useHoldsDay(query !== spent && newDishOffer(query, [...dishes.values()]) !== null)
   // Только «Завести и записать»: кнопки блюд не гаснут — повторный тап
   // прибавляет порцию, а быстрые тапы ждут друг друга в `writeTap`.
   const { busy, once } = useOnce()
@@ -1325,6 +1321,8 @@ function DishPicker({
   const key = normName(query)
   const sections = pickSections(live, categories, intake, meal, day)
   const frequent = frequentDishes(live, intake, meal, day)
+  // Название нового блюда держит день после полуночи (Р-94), поиск — нет (Р-95).
+  useHoldsDay(namesNewDish(query, sections))
 
   const chips = (list: readonly Dish[]) => <DishChips dishes={list} present={present} onTap={(dish) => void tap(dish)} />
 
@@ -1335,7 +1333,6 @@ function DishPicker({
         onNote(`«${dish.name}» здесь уже записано в граммах — поправьте ту запись`)
         return
       }
-      setSpent(query)
       const amount = amountText(result.record)
       // Задетые нормы — по записям до тапа. Этот день — из базы: экран при
       // быстрых тапах отстаёт и прошлого тапа ещё не знает.
