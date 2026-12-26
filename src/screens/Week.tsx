@@ -28,8 +28,10 @@ import {
   normHistoryText,
   normRuleText,
   portions,
+  WEEK_HELD,
   WEEKDAYS_SHORT,
 } from '../modules/food/labels.ts'
+import { viewedDay } from '../modules/food/day.ts'
 import { kcalDayText, kcalJudge, kcalSpan, type JudgedDay, type KcalSpan } from '../modules/food/kcalDays.ts'
 import { kcalBasisText } from '../modules/food/kcalNorm.ts'
 import {
@@ -59,6 +61,8 @@ import { Fold } from '../shared/ui/Fold.tsx'
 import { askToLeave, differs } from '../shared/ui/leave.ts'
 import { useToday } from '../shared/ui/useToday.ts'
 import { useUnsaved } from '../shared/ui/useUnsaved.ts'
+import { Card } from './card.ts'
+import { useHeldDay } from './heldDay.ts'
 import { KcalNormRow } from './KcalNorm.tsx'
 import { Month, ViewToggle } from './Month.tsx'
 
@@ -79,12 +83,20 @@ function describe(error: unknown): string {
  * не листается. Отклик без цвета (Р-23), неделя в счёт истории — по ясному
  * исходу (Р-24). Переключатель «Неделя / Месяц» — итог месяца (Р-61, Р-72),
  * `Month.tsx`.
+ *
+ * Наступил понедельник, а в форме нормы набрано, — экран остаётся на прошлой
+ * неделе, пока не запишут, не сотрут или не закроют форму (Р-94).
  */
 export function Week() {
   const today = useToday()
   const [params, setParams] = useSearchParams()
-  const monday = viewedWeek(params.get('w'), today)
   const current = weekStart(today)
+  const held = useHeldDay(current)
+  const asked = params.get('w')
+  /** Неделя, на которой экран стоял бы без набранного. */
+  const due = viewedWeek(asked, today)
+  // Выбранная руками неделя — как в адресе: от полуночи она не меняется.
+  const monday = asked !== null && viewedDay(asked, today) === asked ? due : held.day
   const isCurrent = monday === current
   const food = useFood()
 
@@ -94,7 +106,13 @@ export function Week() {
   // Текущая — без параметра, как сегодняшний день на «Сегодня».
   const show = (day: DateStr) => {
     const next = viewedWeek(day, today)
-    setParams(next === current ? {} : { w: next })
+    const go = () => setParams(next === current ? {} : { w: next })
+    if (next !== current || held.day === current) return go()
+    // С удержанной недели адрес может и не смениться — маршруты о набранном не спросят.
+    askToLeave(() => {
+      held.release()
+      if (asked !== null) go()
+    })
   }
   const toMonth = () => setParams(isCurrent ? { m: monthOf(today) } : { w: monday, m: monthOf(today) })
 
@@ -133,6 +151,7 @@ export function Week() {
           {formatPeriod({ from: monday, to: addDays(monday, WEEK_DAYS - 1) })}
           {isCurrent && ' · идёт'}
         </p>
+        {monday !== due && <p>{WEEK_HELD}</p>}
         {!isCurrent && (
           <button type="button" className="link-btn" onClick={() => show(today)}>
             К текущей неделе
@@ -141,7 +160,12 @@ export function Week() {
       </header>
 
       {food.status === 'failed' && <p className="error">Записи не прочитались: {food.error}</p>}
-      {food.status === 'ready' && <WeekBody key={monday} monday={monday} today={today} data={food.data} />}
+      {/* Набранное внутри держит неделю после полуночи (Р-94). */}
+      {food.status === 'ready' && (
+        <Card cards={held.inside}>
+          <WeekBody key={monday} monday={monday} today={today} data={food.data} />
+        </Card>
+      )}
     </>
   )
 }
